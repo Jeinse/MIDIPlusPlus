@@ -1,12 +1,14 @@
 ﻿#include "PlaybackSystem.hpp"
 #include "InputHeader.h"
 #include "timer.h"  // <-- The improved "rdtsc_timer.h" you created
+#include <cctype>
 #include <cmath>
 #include <algorithm>
 #include <future>
 #include <thread>
 #include <condition_variable>
 #include <iostream>
+#include <string>
 #include "SplashScreen.h"
 
 #pragma comment(lib, "avrt.lib")
@@ -23,6 +25,23 @@ HANDLE VirtualPianoPlayer::command_event = nullptr;
 HANDLE VirtualPianoPlayer::waitable_timer = nullptr;
 double g_totalSongSeconds = 0.0;
 
+namespace {
+    constexpr auto kInitialTimelineBuffer = std::chrono::milliseconds(50);
+
+    std::chrono::nanoseconds timeline_to_song_pos(std::chrono::nanoseconds t) noexcept {
+        if (t < std::chrono::nanoseconds::zero())
+            return t + std::chrono::duration_cast<std::chrono::nanoseconds>(
+                kInitialTimelineBuffer);
+        return t;
+    }
+
+    std::chrono::nanoseconds song_pos_to_timeline(std::chrono::nanoseconds s) noexcept {
+        if (s <= std::chrono::nanoseconds::zero())
+            return -std::chrono::duration_cast<std::chrono::nanoseconds>(
+                kInitialTimelineBuffer);
+        return s;
+    }
+}
 
 // We store this factor once we know the CPU frequency:
 // cyclesToNs = (1e9 / rdtsc_timer_get_frequency())
@@ -135,10 +154,12 @@ static KeySequence computeKeySequence(const std::string& key) {
     // Detect modifiers
     bool hasAlt  = (key.find("alt+")  != std::string::npos);
     bool hasCtrl = (key.find("ctrl+") != std::string::npos);
+    bool hasShiftPrefix = (key.find("shift+") != std::string::npos);
 
     char lastChar   = key.empty() ? '\0' : key.back();
     bool shifted    = std::isupper(static_cast<unsigned char>(lastChar)) ||
                       std::ispunct(static_cast<unsigned char>(lastChar));
+    const bool wantShift = shifted || hasShiftPrefix;
     char lookupChar = shifted ? static_cast<char>(std::tolower(lastChar)) : lastChar;
 
     WORD mainScan   = VirtualPianoPlayer::SCAN_TABLE_AUTO[static_cast<unsigned char>(lookupChar)];
@@ -169,7 +190,7 @@ static KeySequence computeKeySequence(const std::string& key) {
         input.ki.dwFlags = KEYEVENTF_SCANCODE;
         pressSeq.push_back(input);
     }
-    if (shifted) {
+    if (wantShift) {
         INPUT input = {};
         input.type = INPUT_KEYBOARD;
         input.ki.wScan = SHIFT_SCAN;
@@ -183,7 +204,7 @@ static KeySequence computeKeySequence(const std::string& key) {
         input.ki.dwFlags = KEYEVENTF_SCANCODE;
         pressSeq.push_back(input);
     }
-    if (shifted) {
+    if (wantShift) {
         INPUT input = {};
         input.type = INPUT_KEYBOARD;
         input.ki.wScan = SHIFT_SCAN;
@@ -221,7 +242,7 @@ static KeySequence computeKeySequence(const std::string& key) {
         input.ki.dwFlags = KEYEVENTF_SCANCODE;
         releaseSeq.push_back(input);
     }
-    if (shifted) {
+    if (wantShift) {
         INPUT input = {};
         input.type = INPUT_KEYBOARD;
         input.ki.wScan = SHIFT_SCAN;
@@ -235,7 +256,7 @@ static KeySequence computeKeySequence(const std::string& key) {
         input.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP;
         releaseSeq.push_back(input);
     }
-    if (shifted) {
+    if (wantShift) {
         INPUT input = {};
         input.type = INPUT_KEYBOARD;
         input.ki.wScan = SHIFT_SCAN;
@@ -361,9 +382,10 @@ PlaybackControl::State PlaybackControl::processCommand(const State& current_stat
         return current_state;
 
     State new_state = current_state;
+    const double scaledSecs =
+        static_cast<double>(command_amount.count()) * speed;
     auto scaled = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::duration<double>(command_amount.count() * speed)
-    );
+        std::chrono::duration<double>(scaledSecs));
 
     switch (pending_command) {
     case Command::SKIP:
@@ -387,7 +409,7 @@ PlaybackControl::State PlaybackControl::processCommand(const State& current_stat
 
 //----------------------------------------------------------------
 // IsWin7OrWin8_Real: Check if OS is exactly Windows 7 or 8.
-bool IsWin7OrWin8_Real() {
+static bool IsWin7OrWin8_Real() {
     HMODULE hNtdll = GetModuleHandleA("ntdll.dll");
     if (!hNtdll)
         return false;
@@ -411,20 +433,7 @@ VirtualPianoPlayer::VirtualPianoPlayer() noexcept(false)
 {
     ShowSplashScreen((HINSTANCE)GetModuleHandle(nullptr));
 
-    try {
-        midi::Config::getInstance().loadFromFile("config.json");
-    }
-    catch (const midi::ConfigException& e) {
-        std::cerr << "Configuration error: " << e.what()
-            << "\nLoading default settings...\n";
-        midi::Config::getInstance().setDefaults();
-        try {
-            midi::Config::getInstance().saveToFile("config.json");
-        }
-        catch (const midi::ConfigException& e2) {
-            std::cerr << "Failed to save default config: " << e2.what() << "\n";
-        }
-    }
+    midi::Config::getInstance().loadOrCreateConfigFile("config.json");
 
     if (IsWin7OrWin8_Real()) {
         CloseSplashScreen();
@@ -444,7 +453,7 @@ VirtualPianoPlayer::VirtualPianoPlayer() noexcept(false)
     auto mappings = define_key_mappings();
     limited_key_mappings = std::move(mappings.first);
     full_key_mappings = std::move(mappings.second);
-    note_buffer.reserve(1 << 20);
+    note_buffer.reserve(std::size_t{1} << 20u);
     waitable_timer = CreateWaitableTimerEx(
         nullptr,
         nullptr,
@@ -466,8 +475,9 @@ VirtualPianoPlayer::VirtualPianoPlayer() noexcept(false)
     }
     try {
         sustain_key_code = stringToVK(midi::Config::getInstance().hotkeys.SUSTAIN_KEY);
-        volume_up_key_code = vkToScanCode(stringToVK(midi::Config::getInstance().hotkeys.VOLUME_UP_KEY));
-        volume_down_key_code = vkToScanCode(stringToVK(midi::Config::getInstance().hotkeys.VOLUME_DOWN_KEY));
+        // Store VKs; volume uses tapVirtualKey (not arrowsend's scan+extended path).
+        volume_up_key_code   = static_cast<WORD>(stringToVK(midi::Config::getInstance().hotkeys.VOLUME_UP_KEY));
+        volume_down_key_code = static_cast<WORD>(stringToVK(midi::Config::getInstance().hotkeys.VOLUME_DOWN_KEY));
     }
     catch (const std::exception& e) {
         CloseSplashScreen();
@@ -538,7 +548,7 @@ VirtualPianoPlayer::~VirtualPianoPlayer() {
     }
 }
 
-std::chrono::nanoseconds VirtualPianoPlayer::get_adjusted_time() noexcept {
+std::chrono::nanoseconds VirtualPianoPlayer::get_adjusted_time() const noexcept {
     // If paused, just return the last total time
     if (paused.load(std::memory_order_relaxed))
         return total_adjusted_time;
@@ -587,6 +597,8 @@ void VirtualPianoPlayer::prepare_event_queue() {
 
 void VirtualPianoPlayer::play_notes() {
     prepare_event_queue();
+    
+    buffer_index.store(find_next_event_index(total_adjusted_time), std::memory_order_release);
 
     // Enable MMCSS for low-latency pro audio.
     DWORD taskIndex = 0;
@@ -606,33 +618,29 @@ void VirtualPianoPlayer::play_notes() {
     size_t current_index = buffer_index.load(std::memory_order_acquire);
 
     // Auto-transpose logic if enabled
-    if (midi::Config::getInstance().auto_transpose.ENABLED &&
+    if (midi::Config::getInstance().auto_transpose.ENABLED) {
         [this]() {
-            int suggestedTransposition = toggle_transpose_adjustment();
-            int diff = suggestedTransposition - currentTransposition;
-            if (diff) {
-                std::cout << "Suggested Transposition: " << suggestedTransposition
-                          << "\n[Transpose] Adjusting by " << diff << " steps.\n";
-                [&]() -> bool {
-                    auto& cfg = midi::Config::getInstance().auto_transpose;
-                    WORD scanCode = MapVirtualKey(
-                        stringToVK(diff > 0 ? cfg.TRANSPOSE_UP_KEY
-                                            : cfg.TRANSPOSE_DOWN_KEY),
-                        MAPVK_VK_TO_VSC
-                    );
-                    int steps = std::abs(diff);
-                    // sleep before arrowsend to fix off-by-1 error
-                    for (int i = 0; i < steps; ++i) {
-                        Sleep(50);
-                        arrowsend(scanCode, true);
-                    }
-                    currentTransposition = suggestedTransposition;
-                    return true;
-                }();
-                return true;
-            }
-            return false;
-        }());
+            const int suggestedTransposition = toggle_transpose_adjustment();
+            const int diff = suggestedTransposition - currentTransposition;
+            if (!diff)
+                return;
+            std::cout << "Suggested Transposition: " << suggestedTransposition
+                      << "\n[Transpose] Adjusting by " << diff << " steps.\n";
+            const auto transposeOnce = [&](int steps, WORD scanCode) {
+                for (int i = 0; i < steps; ++i) {
+                    Sleep(50);
+                    arrowsend(scanCode, true);
+                }
+            };
+            auto& cfg = midi::Config::getInstance().auto_transpose;
+            WORD scanCode = MapVirtualKey(
+                stringToVK(diff > 0 ? cfg.TRANSPOSE_UP_KEY : cfg.TRANSPOSE_DOWN_KEY),
+                MAPVK_VK_TO_VSC
+            );
+            transposeOnce(std::abs(diff), scanCode);
+            currentTransposition = suggestedTransposition;
+        }();
+    }
 
     while (!should_stop.load(std::memory_order_acquire)) {
         auto current_time = get_adjusted_time();
@@ -710,6 +718,12 @@ void VirtualPianoPlayer::play_notes() {
             });
             fut.get();
         }
+
+        if (current_index >= note_buffer.size())
+        {
+            should_stop.store(true, std::memory_order_release);
+            break;
+        }
     }
 
     if (mmcss_handle) {
@@ -771,9 +785,9 @@ void VirtualPianoPlayer::reset_volume() {
                 current_volume.load(std::memory_order_relaxed);
     int steps = std::abs(diff) /
                 midi::Config::getInstance().volume.VOLUME_STEP;
-    WORD sc   = (diff > 0) ? volume_up_key_code : volume_down_key_code;
+    WORD vk = (diff > 0) ? volume_up_key_code : volume_down_key_code;
     for (int i = 0; i < steps; ++i) {
-        arrowsend(sc, true);
+        tapVirtualKey(vk);
     }
     current_volume.store(midi::Config::getInstance().volume.INITIAL_VOLUME,
                          std::memory_order_relaxed);
@@ -846,7 +860,45 @@ int VirtualPianoPlayer::stringToVK(std::string_view keyName) {
         {"PRTSC", VK_SNAPSHOT}, {"APPS", VK_APPS},
         {"VOLUME_MUTE", VK_VOLUME_MUTE}, {"VOLUME_DOWN", VK_VOLUME_DOWN},
         {"VOLUME_UP", VK_VOLUME_UP}, {"MEDIA_NEXT", VK_MEDIA_NEXT_TRACK},
-        {"MEDIA_PREV", VK_MEDIA_PREV_TRACK}, {"MEDIA_PLAY", VK_MEDIA_PLAY_PAUSE}
+        {"MEDIA_PREV", VK_MEDIA_PREV_TRACK}, {"MEDIA_PLAY", VK_MEDIA_PLAY_PAUSE},
+
+        {"VK_LBUTTON", VK_LBUTTON}, {"VK_RBUTTON", VK_RBUTTON}, {"VK_CANCEL", VK_CANCEL},
+        {"VK_MBUTTON", VK_MBUTTON}, {"VK_XBUTTON1", VK_XBUTTON1}, {"VK_XBUTTON2", VK_XBUTTON2},
+        {"VK_BACK", VK_BACK}, {"VK_TAB", VK_TAB}, {"VK_CLEAR", VK_CLEAR},
+        {"VK_RETURN", VK_RETURN}, {"VK_SHIFT", VK_SHIFT}, {"VK_CONTROL", VK_CONTROL},
+        {"VK_MENU", VK_MENU}, {"VK_PAUSE", VK_PAUSE}, {"VK_CAPITAL", VK_CAPITAL},
+        {"VK_ESCAPE", VK_ESCAPE}, {"VK_SPACE", VK_SPACE}, {"VK_PRIOR", VK_PRIOR},
+        {"VK_NEXT", VK_NEXT}, {"VK_END", VK_END}, {"VK_HOME", VK_HOME},
+        {"VK_LEFT", VK_LEFT}, {"VK_UP", VK_UP}, {"VK_RIGHT", VK_RIGHT},
+        {"VK_DOWN", VK_DOWN}, {"VK_SELECT", VK_SELECT}, {"VK_PRINT", VK_PRINT},
+        {"VK_SNAPSHOT", VK_SNAPSHOT}, {"VK_INSERT", VK_INSERT}, {"VK_DELETE", VK_DELETE},
+        {"VK_HELP", VK_HELP},
+
+        {"VK_0", 0x30}, {"VK_1", 0x31}, {"VK_2", 0x32},
+        {"VK_3", 0x33}, {"VK_4", 0x34}, {"VK_5", 0x35},
+        {"VK_6", 0x36}, {"VK_7", 0x37}, {"VK_8", 0x38},
+        {"VK_9", 0x39},
+
+        {"VK_A", 0x41}, {"VK_B", 0x42}, {"VK_C", 0x43},
+        {"VK_D", 0x44}, {"VK_E", 0x45}, {"VK_F", 0x46},
+        {"VK_G", 0x47}, {"VK_H", 0x48}, {"VK_I", 0x49},
+        {"VK_J", 0x4A}, {"VK_K", 0x4B}, {"VK_L", 0x4C},
+        {"VK_M", 0x4D}, {"VK_N", 0x4E}, {"VK_O", 0x4F},
+        {"VK_P", 0x50}, {"VK_Q", 0x51}, {"VK_R", 0x52},
+        {"VK_S", 0x53}, {"VK_T", 0x54}, {"VK_U", 0x55},
+        {"VK_V", 0x56}, {"VK_W", 0x57}, {"VK_X", 0x58},
+        {"VK_Y", 0x59}, {"VK_Z", 0x5A},
+
+        {"VK_NUMPAD0", VK_NUMPAD0}, {"VK_NUMPAD1", VK_NUMPAD1}, {"VK_NUMPAD2", VK_NUMPAD2},
+        {"VK_NUMPAD3", VK_NUMPAD3}, {"VK_NUMPAD4", VK_NUMPAD4}, {"VK_NUMPAD5", VK_NUMPAD5},
+        {"VK_NUMPAD6", VK_NUMPAD6}, {"VK_NUMPAD7", VK_NUMPAD7}, {"VK_NUMPAD8", VK_NUMPAD8},
+        {"VK_NUMPAD9", VK_NUMPAD9},
+        {"VK_MULTIPLY", VK_MULTIPLY}, {"VK_ADD", VK_ADD}, {"VK_SEPARATOR", VK_SEPARATOR},
+        {"VK_SUBTRACT", VK_SUBTRACT}, {"VK_DECIMAL", VK_DECIMAL}, {"VK_DIVIDE", VK_DIVIDE},
+        {"VK_F1", VK_F1}, {"VK_F2", VK_F2}, {"VK_F3", VK_F3},
+        {"VK_F4", VK_F4}, {"VK_F5", VK_F5}, {"VK_F6", VK_F6},
+        {"VK_F7", VK_F7}, {"VK_F8", VK_F8}, {"VK_F9", VK_F9},
+        {"VK_F10", VK_F10}, {"VK_F11", VK_F11}, {"VK_F12", VK_F12}
     };
 
     std::string upper;
@@ -855,7 +907,11 @@ int VirtualPianoPlayer::stringToVK(std::string_view keyName) {
         upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
     }
 
-    // strip "VK_" prefix if present
+    auto it = keyMap.find(upper);
+    if (it != keyMap.end()) {
+        return it->second;
+    }
+
     if (upper.rfind("VK_", 0) == 0) {
         upper.erase(0, 3);
     }
@@ -863,7 +919,7 @@ int VirtualPianoPlayer::stringToVK(std::string_view keyName) {
         upper.erase(0, 2);
     }
 
-    auto it = keyMap.find(upper);
+    it = keyMap.find(upper);
     if (it != keyMap.end()) {
         return it->second;
     }
@@ -893,10 +949,6 @@ int VirtualPianoPlayer::stringToVK(std::string_view keyName) {
     );
 }
 
-WORD VirtualPianoPlayer::vkToScanCode(int vk) {
-    return static_cast<WORD>(MapVirtualKey(vk, MAPVK_VK_TO_VSC));
-}
-
 void VirtualPianoPlayer::sendVirtualKey(WORD vk, bool press) {
     INPUT in{};
     in.type    = INPUT_KEYBOARD;
@@ -906,6 +958,11 @@ void VirtualPianoPlayer::sendVirtualKey(WORD vk, bool press) {
         in.ki.dwFlags |= KEYEVENTF_KEYUP;
     }
     NtUserSendInputCall(1, &in, sizeof(INPUT));
+}
+
+void VirtualPianoPlayer::tapVirtualKey(WORD vk) {
+    sendVirtualKey(vk, true);
+    sendVirtualKey(vk, false);
 }
 
 void VirtualPianoPlayer::pressKey(WORD vk) {
@@ -1029,6 +1086,23 @@ std::string VirtualPianoPlayer::getVelocityKey(int targetVelocity) {
     return std::string(1, velocityKeys[(idx < 32) ? idx : 31]);
 }
 
+std::string VirtualPianoPlayer::getVelocityKeypressKeyString(int targetVelocity) {
+    std::string base = getVelocityKey(targetVelocity);
+    std::string mod  = midi::Config::getInstance().playback.VELOCITY_KEYPRESS_MODIFIER;
+    for (char& c : mod) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    if (mod.empty() || mod == "NONE")
+        return base;
+    if (mod == "SHIFT")
+        return "shift+" + base;
+    if (mod == "ALT")
+        return "alt+" + base;
+    if (mod == "CTRL")
+        return "ctrl+" + base;
+    return "shift+" + base;
+}
+
 void VirtualPianoPlayer::toggle_88_key_mode() {
     eightyEightKeyModeActive = !eightyEightKeyModeActive;
     std::cout << "[88-KEY MODE] "
@@ -1061,23 +1135,29 @@ void VirtualPianoPlayer::toggle_velocity_keypress() {
     std::cout << "[VELOCITY KEY] "
               << (newVal ? "Enabled" : "Disabled") << "\n";
     if (newVal) {
-        std::cout << "[WARNING] ALT+key combos in use; ensure no conflicting overlays.\n";
+        std::cout << "[WARNING] Modifier "
+                  << midi::Config::getInstance().playback.VELOCITY_KEYPRESS_MODIFIER
+                  << " (set VELOCITY_KEYPRESS_MODIFIER: SHIFT for browsers, ALT legacy).\n";
     }
 }
 
 void VirtualPianoPlayer::precompute_volume_adjustments() {
     int currMaxVol = max_volume.load(std::memory_order_relaxed);
+    const auto& volCfg = midi::Config::getInstance().volume;
+    const int step     = volCfg.VOLUME_STEP;
     for (int v = 0; v < 128; ++v) {
         double ratio = static_cast<double>(v) / 127.0;
-        int tv       = static_cast<int>(ratio * currMaxVol);
-        int mn       = std::min(midi::Config::getInstance().volume.MIN_VOLUME,
-                                currMaxVol);
-        int mx       = std::max(midi::Config::getInstance().volume.MIN_VOLUME,
-                                currMaxVol);
+        int tv = static_cast<int>(ratio * currMaxVol);
+        int mn = std::min(volCfg.MIN_VOLUME, currMaxVol);
+        int mx = std::max(volCfg.MIN_VOLUME, currMaxVol);
         tv = std::clamp(tv, mn, mx);
-        // Round to nearest 10
-        tv = ((tv + 5) / 10) * 10;
-        volume_lookup[v] = tv;
+        if (step > 0) {
+            const int i = static_cast<int>(
+                std::lround(static_cast<double>(tv - mn) /
+                            static_cast<double>(step)));
+            tv = mn + i * step;
+        }
+        volume_lookup[v] = std::clamp(tv, mn, mx);
     }
 }
 
@@ -1086,20 +1166,23 @@ void VirtualPianoPlayer::calibrate_volume() {
 
     // Force volume down many times
     for (int i = 0; i < 50; ++i) {
-        arrowsend(volume_down_key_code, true);
+        tapVirtualKey(volume_down_key_code);
         for (volatile int j = 0; j < 8000; ++j) {} // small busy loop
     }
     double cf = (vc.INITIAL_VOLUME > 150) ? 1.1 : 1.0;
-    int steps = static_cast<int>(
-                    std::ceil(((vc.INITIAL_VOLUME - vc.MIN_VOLUME) /
-                                vc.VOLUME_STEP) * cf));
+    const double stepCount =
+        (static_cast<double>(vc.INITIAL_VOLUME - vc.MIN_VOLUME)
+         / static_cast<double>(vc.VOLUME_STEP))
+        * cf;
+    const int steps = static_cast<int>(std::ceil(stepCount));
 
     for (int i = 0; i < steps; ++i) {
-        arrowsend(volume_up_key_code, true);
+        tapVirtualKey(volume_up_key_code);
         for (volatile int j = 0; j < (8000 + (i > 10 ? (i - 10) * 300 : 0)); ++j) {}
     }
 
     current_volume.store(vc.INITIAL_VOLUME, std::memory_order_relaxed);
+    std::cout << "[AutoVol] Changed volume to " << current_volume.load() << std::endl;
 }
 
 void VirtualPianoPlayer::AdjustVolumeBasedOnVelocity(int velocity) noexcept {
@@ -1111,12 +1194,13 @@ void VirtualPianoPlayer::AdjustVolumeBasedOnVelocity(int velocity) noexcept {
     int diff       = target_vol - current_vol;
     int step_size  = midi::Config::getInstance().volume.VOLUME_STEP;
     if (std::abs(diff) >= step_size) {
-        WORD sc = (diff > 0) ? volume_up_key_code : volume_down_key_code;
+        WORD vk = (diff > 0) ? volume_up_key_code : volume_down_key_code;
         int steps = std::abs(diff) / step_size;
         for (int i = 0; i < steps; ++i) {
-            arrowsend(sc, true);
+            tapVirtualKey(vk);
         }
         current_volume.store(target_vol, std::memory_order_relaxed);
+        std::cout << "[Velocity] Changed volume to " << current_volume.load() << std::endl;
     }
 }
 
@@ -1140,7 +1224,7 @@ int VirtualPianoPlayer::toggle_transpose_adjustment() {
 }
 
 // Helpers for detect drums
-std::string getTrackName(const MidiTrack& track) {
+static std::string getTrackName(const MidiTrack& track) {
     if (!track.name.empty())
         return track.name;
     for (const auto& evt : track.events) {
@@ -1150,7 +1234,7 @@ std::string getTrackName(const MidiTrack& track) {
     return "(no name)";
 }
 
-double computeDrumConfidence(const MidiTrack& track) {
+static double computeDrumConfidence(const MidiTrack& track) {
     double confidence = 0.0;
     std::string trackName = track.name;
     if (trackName.empty()) {
@@ -1320,11 +1404,20 @@ void VirtualPianoPlayer::process_tracks(const MidiFile& mid) {
 
     auto tick2ns = [&](uint64_t st, uint64_t en) -> std::chrono::nanoseconds {
         if (smpte) {
-            int8_t fps_val = static_cast<int8_t>(mid.division >> 8);
-            int fps        = -fps_val;
-            uint8_t tpf    = static_cast<uint8_t>(mid.division & 0xFF);
-            uint64_t nspt  = 1000000000ULL / (fps * tpf);
-            return std::chrono::nanoseconds((en - st) * nspt);
+            const int8_t fps_val = static_cast<int8_t>(mid.division >> 8);
+            const int fps        = -static_cast<int>(fps_val);
+            const uint8_t tpf    = static_cast<uint8_t>(mid.division & 0xFF);
+            const uint64_t fpsU =
+                static_cast<uint64_t>(fps < 0 ? -fps : fps);
+            const uint64_t denom =
+                fpsU * static_cast<uint64_t>(tpf);
+            if (denom == 0)
+                return std::chrono::nanoseconds::zero();
+            const uint64_t nspt = 1000000000ULL / denom;
+            const uint64_t delta = en - st;
+            using rep          = std::chrono::nanoseconds::rep;
+            const auto nano = static_cast<long double>(delta) * static_cast<long double>(nspt);
+            return std::chrono::nanoseconds(static_cast<rep>(nano));
         }
         else {
             std::chrono::nanoseconds total_ns(0);
@@ -1343,7 +1436,11 @@ void VirtualPianoPlayer::process_tracks(const MidiFile& mid) {
                 // tempo in microseconds per quarter note
                 uint64_t nspt = (tempo_points[tempo_idx].tempo * 1000ULL) /
                                  mid.division;
-                total_ns += std::chrono::nanoseconds(seg * nspt);
+                using rep = std::chrono::nanoseconds::rep;
+                const auto prod =
+                    static_cast<long double>(seg) * static_cast<long double>(nspt);
+                total_ns +=
+                    std::chrono::nanoseconds(static_cast<rep>(prod));
                 current_tick += seg;
                 if (current_tick >= nxt && tempo_idx < tempo_points.size() - 1) {
                     ++tempo_idx;
@@ -1395,8 +1492,8 @@ void VirtualPianoPlayer::process_tracks(const MidiFile& mid) {
                                       static_cast<double>(tempo_val) });
         }
         else if (evt.status == 0xFF && evt.data1 == 0x58 && evt.metaData.size() == 4) {
-            TimeSignature ts;
-            ts.tick                     = tick;
+            TimeSignature ts{};
+            ts.tick                     = static_cast<uint32_t>(tick);
             ts.numerator                = evt.metaData[0];
             ts.denominator              = static_cast<uint8_t>(1 << evt.metaData[1]);
             ts.clocksPerClick           = evt.metaData[2];
@@ -1555,7 +1652,7 @@ void VirtualPianoPlayer::adjust_playback_speed(double factor) {
         playback_start_time = now_tsc;
         last_resume_tsc     = now_tsc;
     }
-    else {
+    else if (!paused.load(std::memory_order_acquire)) {
         // Calculate how much time has elapsed at current_speed
         uint64_t tick_diff = now_tsc - last_resume_tsc;
         // Convert to nanoseconds
@@ -1563,6 +1660,13 @@ void VirtualPianoPlayer::adjust_playback_speed(double factor) {
         total_adjusted_time += std::chrono::nanoseconds(
             static_cast<std::chrono::nanoseconds::rep>(elapsed_ns + 0.5)
         );
+        last_resume_tsc = now_tsc;
+    }
+    else {
+        // Paused: position is already in total_adjusted_time (pause folded in the
+        // TSC span), but last_resume_tsc was not moved to the pause instant—so
+        // integrating here would double-count and jump the clock, firing a burst
+        // of due notes on resume, only refresh the TSC anchor and change speed
         last_resume_tsc = now_tsc;
     }
 
@@ -1597,17 +1701,23 @@ void VirtualPianoPlayer::hotkey_listener() {
     int rewindVK        = stringToVK(midi::Config::getInstance().hotkeys.REWIND_KEY);
     int skipVK          = stringToVK(midi::Config::getInstance().hotkeys.SKIP_KEY);
     int emergencyExitVK = stringToVK(midi::Config::getInstance().hotkeys.EMERGENCY_EXIT_KEY);
+    int speedUpVK       = stringToVK(midi::Config::getInstance().hotkeys.SPEED_UP_KEY);
+    int speedDownVK     = stringToVK(midi::Config::getInstance().hotkeys.SPEED_DOWN_KEY);
 
     bool wasPlayPause   = false;
     bool wasRewind      = false;
     bool wasSkip        = false;
     bool wasEmergency   = false;
+    bool wasSpeedUp     = false;
+    bool wasSpeedDown   = false;
 
     while (!hotkey_stop.load(std::memory_order_acquire)) {
         bool playPauseDown  = (GetAsyncKeyState(playPauseVK) & 0x8000) != 0;
         bool rewindDown     = (GetAsyncKeyState(rewindVK) & 0x8000) != 0;
         bool skipDown       = (GetAsyncKeyState(skipVK) & 0x8000) != 0;
         bool emergencyDown  = (GetAsyncKeyState(emergencyExitVK) & 0x8000) != 0;
+        bool speedUpDown    = (GetAsyncKeyState(speedUpVK) & 0x8000) != 0;
+        bool speedDownDown  = (GetAsyncKeyState(speedDownVK) & 0x8000) != 0;
 
         if (playPauseDown && !wasPlayPause) {
             // std::cout << "[DEBUG] F1 pressed (PLAY/PAUSE)\n";
@@ -1615,21 +1725,31 @@ void VirtualPianoPlayer::hotkey_listener() {
         }
         if (rewindDown && !wasRewind) {
             // std::cout << "[DEBUG] F2 pressed (REWIND)\n";
-            rewind(std::chrono::seconds(10));
+            rewind(std::chrono::seconds(midi::Config::getInstance().SEEK_STEP_SECONDS));
         }
         if (skipDown && !wasSkip) {
             // std::cout << "[DEBUG] F3 pressed (SKIP)\n";
-            skip(std::chrono::seconds(10));
+            skip(std::chrono::seconds(midi::Config::getInstance().SEEK_STEP_SECONDS));
         }
         if (emergencyDown && !wasEmergency) {
             // std::cout << "[DEBUG] F4 pressed (EMERGENCY EXIT)\n";
             emergency_exit();
+        }
+        if (speedUpDown && !wasSpeedUp &&
+            midiFileSelected.load(std::memory_order_acquire)) {
+            speed_up();
+        }
+        if (speedDownDown && !wasSpeedDown &&
+            midiFileSelected.load(std::memory_order_acquire)) {
+            slow_down();
         }
 
         wasPlayPause = playPauseDown;
         wasRewind    = rewindDown;
         wasSkip      = skipDown;
         wasEmergency = emergencyDown;
+        wasSpeedUp   = speedUpDown;
+        wasSpeedDown = speedDownDown;
 
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -1668,7 +1788,7 @@ void VirtualPianoPlayer::execute_note_event(const NoteEvent& event) noexcept {
             if (enable_velocity_keypress.load(std::memory_order_relaxed) &&
                 event.velocity != 0)
             {
-                std::string velocityKey = "alt+" + getVelocityKey(event.velocity);
+                std::string velocityKey = getVelocityKeypressKeyString(event.velocity);
                 if (velocityKey != lastPressedKey) {
                     KeyPress(velocityKey, true);
                     KeyPress(velocityKey, false);
@@ -1762,12 +1882,11 @@ void VirtualPianoPlayer::skip(std::chrono::seconds duration) {
     auto skip_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(duration);
 
     if (!playback_started.load(std::memory_order_acquire)) {
-        total_adjusted_time += skip_ns;
-        if (total_adjusted_time < std::chrono::nanoseconds(0)) {
-            total_adjusted_time = std::chrono::nanoseconds(0);
-        }
-        buffer_index.store(find_next_event_index(total_adjusted_time),
-                           std::memory_order_release);
+        auto s = timeline_to_song_pos(total_adjusted_time);
+        s += skip_ns;
+
+        total_adjusted_time = song_pos_to_timeline(s);
+
         return;
     }
 
@@ -1776,12 +1895,10 @@ void VirtualPianoPlayer::skip(std::chrono::seconds duration) {
 
     if (song_ended) {
         restart_song();
-        total_adjusted_time += skip_ns;
-        if (total_adjusted_time < std::chrono::nanoseconds(0)) {
-            total_adjusted_time = std::chrono::nanoseconds(0);
-        }
-        buffer_index.store(find_next_event_index(total_adjusted_time),
-                           std::memory_order_release);
+        auto s = timeline_to_song_pos(total_adjusted_time);
+        s += skip_ns;
+        total_adjusted_time = song_pos_to_timeline(s);
+        buffer_index.store(find_next_event_index(total_adjusted_time), std::memory_order_release);
         last_resume_tsc = __rdtsc();
     }
     else {
@@ -1793,6 +1910,20 @@ void VirtualPianoPlayer::skip(std::chrono::seconds duration) {
 void VirtualPianoPlayer::rewind(std::chrono::seconds duration) {
     release_all_keys();
     auto rewind_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(duration);
+
+    if (!playback_started.load(std::memory_order_acquire)) {
+        auto s = timeline_to_song_pos(total_adjusted_time);
+        if (rewind_ns >= s) {
+            s = std::chrono::nanoseconds::zero();
+        }
+        else {
+            s -= rewind_ns;
+        }
+
+        total_adjusted_time = song_pos_to_timeline(s);
+
+        return;
+    }
 
     bool ended = (buffer_index.load(std::memory_order_acquire) >= note_buffer.size()) &&
                  playback_started.load(std::memory_order_acquire);

@@ -1,7 +1,10 @@
 #include "config.hpp"
+#include "SplashScreen.h"
+#include <cctype>
 #include <fstream>
 #include <iostream>
 #include <algorithm>
+#include <string>
 
 namespace midi {
 
@@ -49,9 +52,28 @@ namespace midi {
         validateKey(REWIND_KEY);
         validateKey(SKIP_KEY);
         validateKey(EMERGENCY_EXIT_KEY);
+        validateKey(SPEED_UP_KEY);
+        validateKey(SPEED_DOWN_KEY);
     }
 
     void PlaybackSettings::validate() const {
+        std::string m = VELOCITY_KEYPRESS_MODIFIER;
+        for (char& c : m) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        static const char* allowed[] = { "NONE", "SHIFT", "ALT", "CTRL" };
+        bool ok = false;
+        for (const char* a : allowed) {
+            if (m == a) {
+                ok = true;
+                break;
+            }
+        }
+        if (!ok) {
+            throw ConfigException(
+                "VELOCITY_KEYPRESS_MODIFIER must be NONE, SHIFT, ALT, or CTRL");
+        }
+
         for (const auto& curve : customVelocityCurves) {
             if (curve.name.empty()) {
                 throw ConfigException("Custom velocity curve name cannot be empty");
@@ -99,6 +121,40 @@ namespace midi {
         }
     }
 
+    void Config::loadOrCreateConfigFile(const std::filesystem::path& path) {
+        if (!std::filesystem::exists(path)) {
+            setDefaults();
+            try {
+                saveToFile(path);
+            }
+            catch (const ConfigException& e) {
+                CloseSplashScreen();
+                std::cerr << "Configuration error: " << e.what() << "\n";
+                MessageBoxA(nullptr, e.what(), "Configuration Error", MB_ICONERROR | MB_OK);
+                throw std::runtime_error("Failed to create default configuration");
+            }
+            return;
+        }
+
+        try {
+            loadFromFile(path);
+        }
+        catch (const ConfigException& e) {
+            CloseSplashScreen();
+            std::cerr << "Configuration error: " << e.what() << "\n";
+            const std::string pathStr = path.string();
+            std::string msg = pathStr +
+                " exists but could not be loaded.\n"
+                "Your file was not modified.\n\n";
+            msg += e.what();
+            msg += "\n\nFix the error in " + pathStr +
+                ", or delete/rename the file to generate a new default configuration "
+                "on next launch.";
+            MessageBoxA(nullptr, msg.c_str(), "Configuration Error", MB_ICONERROR | MB_OK);
+            throw std::runtime_error("Configuration load failed");
+        }
+    }
+
     void Config::validate() const {
         try {
             midi.validate();
@@ -106,6 +162,9 @@ namespace midi {
             volume.validate();
             auto_transpose.validate();
             hotkeys.validate();
+            if (SEEK_STEP_SECONDS < 1 || SEEK_STEP_SECONDS > 86400) {
+                throw ConfigException("SEEK_STEP_SECONDS must be between 1 and 86400");
+            }
             autoplayer_timing.validate();
             validateKeyMappings();
         }
@@ -208,11 +267,23 @@ namespace midi {
     }
 
     void to_json(nlohmann::json& j, const UISettings& ui) {
-        j = nlohmann::json{ {"alwaysOnTop", ui.alwaysOnTop} };
+        j = nlohmann::json{
+            {"alwaysOnTop", ui.alwaysOnTop},
+            {"key88", ui.key88},
+            {"autoVol", ui.autoVol},
+            {"velocity", ui.velocity},
+            {"sustainMode", ui.sustainMode}
+        };
     }
 
     void from_json(const nlohmann::json& j, UISettings& ui) {
-        j.at("alwaysOnTop").get_to(ui.alwaysOnTop);
+        ui.alwaysOnTop = j.value("alwaysOnTop", ui.alwaysOnTop);
+        ui.key88 = j.value("key88", ui.key88);
+        ui.autoVol = j.value("autoVol", ui.autoVol);
+        ui.velocity = j.value("velocity", ui.velocity);
+        ui.sustainMode = j.value("sustainMode", ui.sustainMode);
+        if (ui.sustainMode < 0 || ui.sustainMode > 2)
+            ui.sustainMode = 0;
     }
 
     void to_json(nlohmann::json& j, const HotkeySettings& h) {
@@ -223,7 +294,9 @@ namespace midi {
             {"PLAY_PAUSE_KEY", h.PLAY_PAUSE_KEY},
             {"REWIND_KEY", h.REWIND_KEY},
             {"SKIP_KEY", h.SKIP_KEY},
-            {"EMERGENCY_EXIT_KEY", h.EMERGENCY_EXIT_KEY}
+            {"EMERGENCY_EXIT_KEY", h.EMERGENCY_EXIT_KEY},
+            {"SPEED_UP_KEY", h.SPEED_UP_KEY},
+            {"SPEED_DOWN_KEY", h.SPEED_DOWN_KEY}
         };
     }
 
@@ -235,6 +308,8 @@ namespace midi {
         j.at("REWIND_KEY").get_to(h.REWIND_KEY);
         j.at("SKIP_KEY").get_to(h.SKIP_KEY);
         j.at("EMERGENCY_EXIT_KEY").get_to(h.EMERGENCY_EXIT_KEY);
+        h.SPEED_UP_KEY   = j.value("SPEED_UP_KEY", std::string("VK_F5"));
+        h.SPEED_DOWN_KEY = j.value("SPEED_DOWN_KEY", std::string("VK_F6"));
         h.validate();
     }
     void to_json(json& j, const PlaybackSettings& p) {
@@ -276,8 +351,10 @@ namespace midi {
             {"MIDI_SETTINGS", json{{"DETECT_DRUMS", c.midi.DETECT_DRUMS}}},
             {"AUTOPLAYER_TIMING_ACCURACY", c.autoplayer_timing},
             {"STACKED_NOTE_HANDLING_MODE", Config::noteHandlingModeToString(c.playback.noteHandlingMode)},
+            {"VELOCITY_KEYPRESS_MODIFIER", c.playback.VELOCITY_KEYPRESS_MODIFIER},
             {"CUSTOM_VELOCITY_CURVES", json::array()},
             {"PLAYLIST_FILES", c.playlistFiles},
+            {"SEEK_STEP_SECONDS", c.SEEK_STEP_SECONDS},
             {"UI_SETTINGS", c.ui}
         };
 
@@ -305,6 +382,10 @@ namespace midi {
             c.playback.noteHandlingMode = Config::stringToNoteHandlingMode(mode);
         }
 
+        if (j.contains("VELOCITY_KEYPRESS_MODIFIER")) {
+            j.at("VELOCITY_KEYPRESS_MODIFIER").get_to(c.playback.VELOCITY_KEYPRESS_MODIFIER);
+        }
+
         if (j.contains("CUSTOM_VELOCITY_CURVES")) {
             const auto& curves = j.at("CUSTOM_VELOCITY_CURVES");
             c.playback.customVelocityCurves.clear();
@@ -321,6 +402,14 @@ namespace midi {
             for (auto& item : j["PLAYLIST_FILES"]) {
                 c.playlistFiles.push_back(item.get<std::string>());
             }
+        }
+
+        if (j.contains("SEEK_STEP_SECONDS")) {
+            j.at("SEEK_STEP_SECONDS").get_to(c.SEEK_STEP_SECONDS);
+        } else if (j.contains("SEEK_SETTINGS") && j["SEEK_SETTINGS"].is_object()) {
+            c.SEEK_STEP_SECONDS = j["SEEK_SETTINGS"].value("STEP_SECONDS", 10);
+        } else {
+            c.SEEK_STEP_SECONDS = 10;
         }
 
         // Read UI settings
@@ -347,15 +436,21 @@ namespace midi {
 
         // Autoplayer timing accuracy settings
         autoplayer_timing = {
-            20,     // MAX_PASSES 
-            1.0     // MEASURE_SEC
+            5,      // MAX_PASSES 
+            0.1     // MEASURE_SEC
         };
 
         // MIDI settings
         midi = { true }; // DETECT_DRUMS
 
         // UI settings
-        ui = { true }; // alwaysOnTop
+        ui.alwaysOnTop = true;
+        ui.key88 = true;
+        ui.autoVol = false;
+        ui.velocity = false;
+        ui.sustainMode = 0;
+
+        SEEK_STEP_SECONDS = 10;
 
         // Hotkey settings
         hotkeys = {
@@ -365,7 +460,9 @@ namespace midi {
             "VK_F1",        // PLAY_PAUSE_KEY
             "VK_F2",        // REWIND_KEY
             "VK_F3",        // SKIP_KEY
-            "VK_F4"    // EMERGENCY_EXIT_KEY
+            "VK_F4",        // EMERGENCY_EXIT_KEY
+            "VK_F5",        // SPEED_UP_KEY
+            "VK_F6"         // SPEED_DOWN_KEY
         };
 
         // Setup default LIMITED key mappings

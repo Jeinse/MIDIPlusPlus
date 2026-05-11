@@ -5,7 +5,19 @@
 #include <stdexcept>
 #include <filesystem>
 #include <optional>
+
+// json is a bitch
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 26495)
+#pragma warning(disable : 26819)
+#endif
+
 #include "json.hpp"
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 namespace midi {
 
@@ -49,14 +61,18 @@ namespace midi {
     };
 
     struct AutoplayerTimingAccuracy {
-        int MAX_PASSES = 20;
-        double MEASURE_SEC = 1.0;
+        int MAX_PASSES = 5;
+        double MEASURE_SEC = 0.1;
 
         void validate() const;
     };
 
     struct UISettings {
         bool alwaysOnTop = false;
+        bool key88 = true;
+        bool autoVol = false;
+        bool velocity = false;
+        int sustainMode = 0; // 0 = IG, 1 = SPACE_DOWN, 2 = SPACE_UP
     };
 
     struct MIDISettings {
@@ -73,12 +89,14 @@ namespace midi {
         std::string REWIND_KEY = "VK_F2";          // Added default for rewind
         std::string SKIP_KEY = "VK_F3";            // Added default for skip
         std::string EMERGENCY_EXIT_KEY = "VK_F4"; // Added default for emergency exit
+        std::string SPEED_UP_KEY = "VK_F5";       // Same action as UI Speed++
+        std::string SPEED_DOWN_KEY = "VK_F6";     // Same action as UI Speed--
         void validate() const;
     };
 
     struct CustomVelocityCurve {
-        std::string name;
-        std::array<int, 32> velocityValues;
+        std::string name{};
+        std::array<int, 32> velocityValues{};
     };
 
     // Modify PlaybackSettings
@@ -86,6 +104,7 @@ namespace midi {
         VelocityCurveType velocityCurve = VelocityCurveType::LinearCoarse;
         NoteHandlingMode noteHandlingMode = NoteHandlingMode::LIFO;
         std::vector<CustomVelocityCurve> customVelocityCurves;
+        std::string VELOCITY_KEYPRESS_MODIFIER = "ALT";
         void validate() const;
     };
 
@@ -96,6 +115,7 @@ namespace midi {
         VolumeSettings volume;
         AutoTranspose auto_transpose;
         HotkeySettings hotkeys;
+        int SEEK_STEP_SECONDS = 10;
         UISettings ui;
         AutoplayerTimingAccuracy autoplayer_timing;
         std::map<std::string, std::map<std::string, std::string>> key_mappings;
@@ -106,6 +126,7 @@ namespace midi {
 
         void loadFromFile(const std::filesystem::path& path);
         void saveToFile(const std::filesystem::path& path) const;
+        void loadOrCreateConfigFile(const std::filesystem::path& path);
         void validate() const;
         void setDefaults();
 

@@ -29,6 +29,7 @@
 #include <iomanip>
 #include <cwchar>
 #include <windowsx.h>
+#include <shellapi.h>
 
 #pragma comment(lib, "Comctl32.lib")
 #pragma comment(lib, "Gdiplus.lib")
@@ -253,14 +254,14 @@ static bool IsToggleButtonID(int id) {
 struct MidiItem {
     std::wstring name;
     std::wstring fullPath;
-    bool isFolder;
-    std::time_t lastWrite; 
+    bool isFolder{};
+    std::time_t lastWrite{};
 };
 
 static std::vector<MidiItem> g_midiItems;
 static std::filesystem::path g_currentMidiDir = L"midi";
 // bunch of kids
-std::string getReadableKey(const std::string& key) {
+static std::string getReadableKey(const std::string& key) {
     const std::string prefix = "VK_";
     if (key.compare(0, prefix.size(), prefix) == 0) {
         return key.substr(prefix.size());
@@ -387,7 +388,10 @@ static void RefreshVelocityCurveCombo(HWND hWnd) {
 
     const auto& customCurves = midi::Config::getInstance().playback.customVelocityCurves;
     for (const auto& curve : customCurves) {
-        std::wstring wCurveName(curve.name.begin(), curve.name.end());
+        std::wstring wCurveName;
+        wCurveName.reserve(curve.name.size());
+        for (unsigned char ch : curve.name)
+            wCurveName.push_back(static_cast<wchar_t>(ch));
         SendMessageW(cbVelocity, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wCurveName.c_str()));
     }
 
@@ -460,7 +464,7 @@ static std::string GetTimeStamp() {
 
 class LogBuf : public std::streambuf {
     static constexpr size_t BUFFER_SIZE = 8192;
-    char buffer[BUFFER_SIZE];
+    char buffer[BUFFER_SIZE]{};
     bool startOfLine = true;
     std::string timestampCache;
     void updateTimestampCache() {
@@ -471,6 +475,8 @@ class LogBuf : public std::streambuf {
         timestampCache = buf;
     }
 protected:
+    static constexpr size_t MAX_LOG_BUFFER = 4 * 1024; // 4KB (pulled out of my ass)
+
     std::streamsize xsputn(const char* s, std::streamsize n) override {
         if (n <= 0)
             return 0;
@@ -479,7 +485,7 @@ protected:
         size_t start = 0;
         for (size_t i = 0; i < static_cast<size_t>(n); ++i) {
             if (startOfLine) {
-                if (timestampCache.empty()) updateTimestampCache();
+                updateTimestampCache();
                 chunk.append(timestampCache);
                 startOfLine = false;
             }
@@ -491,10 +497,22 @@ protected:
         }
         if (start < static_cast<size_t>(n))
             chunk.append(s + start, n - start);
+
         chunk = std::regex_replace(chunk, g_ansiPattern, "");
         {
             std::lock_guard<std::mutex> lk(g_logMutex);
             g_logBuffer += chunk;
+
+            if (g_logBuffer.size() > MAX_LOG_BUFFER)
+            {
+                size_t trim = g_logBuffer.size() - MAX_LOG_BUFFER;
+
+                size_t newline = g_logBuffer.find('\n', trim);
+                if (newline != std::string::npos)
+                    trim = newline + 1;
+
+                g_logBuffer.erase(0, trim);
+            }
         }
         if (g_guiReady.load(std::memory_order_acquire))
             PostMessage(g_hMainWnd, WM_UPDATE_LOG, 0, 0);
@@ -503,7 +521,7 @@ protected:
     int overflow(int c = EOF) override {
         if (c == EOF) return c;
         char ch = static_cast<char>(c);
-        return xsputn(&ch, 1);
+        return static_cast<int>(xsputn(&ch, 1));
     }
 };
 
@@ -527,6 +545,51 @@ static void RestoreCout() {
 static void SetAlwaysOnTop(HWND hwnd, bool top) {
     SetWindowPos(hwnd, (top ? HWND_TOPMOST : HWND_NOTOPMOST),
         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+}
+
+static void PersistUiSettings(HWND hWnd) {
+    auto& cfg = midi::Config::getInstance();
+    if (HWND hTop = GetDlgItem(hWnd, ID_CHK_TOP))
+        cfg.ui.alwaysOnTop = (SendMessage(hTop, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    if (g_player) {
+        cfg.ui.key88 = g_player->eightyEightKeyModeActive;
+        cfg.ui.autoVol = g_player->enable_volume_adjustment.load(std::memory_order_relaxed);
+        cfg.ui.velocity = g_player->enable_velocity_keypress.load(std::memory_order_relaxed);
+        cfg.ui.sustainMode = static_cast<int>(g_player->currentSustainMode);
+    }
+    try {
+        cfg.saveToFile("config.json");
+        std::cout << "[Config] Saved UI_SETTINGS.\n";
+    }
+    catch (const std::exception& ex) {
+        std::cerr << "[Config] Failed to save config: " << ex.what() << "\n";
+    }
+}
+
+static void ApplySavedUiToolbarState(HWND hWnd) {
+    if (!g_player)
+        return;
+    const auto& ui = midi::Config::getInstance().ui;
+    using SM = SustainMode;
+    int sm = ui.sustainMode;
+    if (sm < 0 || sm > 2)
+        sm = 0;
+    // Match VirtualPianoPlayer defaults with config (toggle uses same side effects as clicking)
+    if (ui.key88 != g_player->eightyEightKeyModeActive)
+        g_player->toggle_88_key_mode();
+    if (ui.autoVol != g_player->enable_volume_adjustment.load(std::memory_order_relaxed))
+        g_player->toggle_volume_adjustment();
+    if (ui.velocity != g_player->enable_velocity_keypress.load(std::memory_order_relaxed))
+        g_player->toggle_velocity_keypress();
+    g_player->currentSustainMode = static_cast<SM>(sm);
+    g_toggleStates[ID_BTN_88KEY] = g_player->eightyEightKeyModeActive;
+    g_toggleStates[ID_BTN_VOLADJ] = g_player->enable_volume_adjustment.load(std::memory_order_relaxed);
+    g_toggleStates[ID_BTN_VELOCITY] = g_player->enable_velocity_keypress.load(std::memory_order_relaxed);
+    g_toggleStates[ID_BTN_SUSTAIN] = (g_player->currentSustainMode != SM::IG);
+    for (int btn : { ID_BTN_88KEY, ID_BTN_VOLADJ, ID_BTN_VELOCITY, ID_BTN_SUSTAIN }) {
+        if (HWND hb = GetDlgItem(hWnd, btn))
+            InvalidateRect(hb, nullptr, TRUE);
+    }
 }
 static void UpdateWindowFocusability() {
     if (!g_hMainWnd) return;
@@ -868,7 +931,7 @@ static LRESULT CALLBACK MidiListSubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
     {
     case WM_RBUTTONDOWN:
     {
-        POINT pt;
+        POINT pt{};
         pt.x = GET_X_LPARAM(lParam);
         pt.y = GET_Y_LPARAM(lParam);
         int index = static_cast<int>(SendMessage(hwnd, LB_ITEMFROMPOINT, 0, MAKELPARAM(pt.x, pt.y)));
@@ -954,12 +1017,12 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             bx, Layout::PB_ROW1_Y, Layout::PB_BTN_WIDTH, Layout::PB_BTN_HEIGHT,
             hWnd, reinterpret_cast<HMENU>(ID_BTN_RESTART), g_hInst, nullptr);
         bx = Layout::PBASIC_X + 20;
-        CreateWindowW(L"button", L"Skip+10",
+        CreateWindowW(L"button", L"Fast Forward",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             bx, Layout::PB_ROW2_Y, Layout::PB_BTN_WIDTH, Layout::PB_BTN_HEIGHT,
             hWnd, reinterpret_cast<HMENU>(ID_BTN_SKIP), g_hInst, nullptr);
         bx += Layout::PB_BTN_WIDTH + Layout::PB_BTN_GAP;
-        CreateWindowW(L"button", L"Rew-10",
+        CreateWindowW(L"button", L"Rewind",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             bx, Layout::PB_ROW2_Y, Layout::PB_BTN_WIDTH, Layout::PB_BTN_HEIGHT,
             hWnd, reinterpret_cast<HMENU>(ID_BTN_REW), g_hInst, nullptr);
@@ -1154,12 +1217,11 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             Layout::LOG_X + Layout::LOG_W - 80, Layout::LOG_Y + 115, 70, 25,
             hWnd, reinterpret_cast<HMENU>(ID_BTN_REFRESH_VCURVE), g_hInst, nullptr);
 
-        // Initialize Toggle States
+        // Initialize Toggle States for owner-draw toolbar + saved UI_SETTINGS
         std::vector<int> toggles = { ID_BTN_88KEY, ID_BTN_VOLADJ, ID_BTN_VELOCITY, ID_BTN_SUSTAIN, ID_BTN_TRANSPOSEOUT, ID_BTN_MIDI2QWERTY };
         for (int t : toggles)
             g_toggleStates[t] = false;
-        if (g_player && g_player->eightyEightKeyModeActive)
-            g_toggleStates[ID_BTN_88KEY] = true;
+        ApplySavedUiToolbarState(hWnd);
 
         // Initial Setup
         ScanMidiFolder();
@@ -1283,14 +1345,8 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 HWND hChk = reinterpret_cast<HWND>(lParam);
                 bool top = (SendMessage(hChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
                 SetAlwaysOnTop(hWnd, top);
-                midi::Config::getInstance().ui.alwaysOnTop = top;
-                try {
-                    midi::Config::getInstance().saveToFile("config.json");
-                    std::cout << "[Config] Saved Always on Top state: " << (top ? "ENABLED" : "DISABLED") << "\n";
-                }
-                catch (const std::exception& ex) {
-                    std::cerr << "[Config] Failed to save config: " << ex.what() << "\n";
-                }
+                PersistUiSettings(hWnd);
+                std::cout << "[Config] Always on Top: " << (top ? "ENABLED" : "DISABLED") << "\n";
             }
             break;
 
@@ -1436,7 +1492,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                     if (g_toggleStates[ID_BTN_VOLADJ]) {
                         FocusRobloxWindow();
-                        g_player->calibrate_volume();
+                        g_player->reset_volume();
                     }
 
                     std::cout << "[Load] Loaded: " << path << "\n";
@@ -1552,8 +1608,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     MessageBoxA(hWnd, "Please load a MIDI file first.", "Error", MB_OK | MB_ICONERROR);
                     break;
                 }
-                using namespace std::chrono_literals;
-                g_player->skip(10s);
+                g_player->skip(std::chrono::seconds(midi::Config::getInstance().SEEK_STEP_SECONDS));
             }
             break;
 
@@ -1567,8 +1622,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     MessageBoxA(hWnd, "Please load a MIDI file first.", "Error", MB_OK | MB_ICONERROR);
                     break;
                 }
-                using namespace std::chrono_literals;
-                g_player->rewind(10s);
+                g_player->rewind(std::chrono::seconds(midi::Config::getInstance().SEEK_STEP_SECONDS));
             }
             break;
 
@@ -1738,7 +1792,15 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (IsToggleButtonID(id) && code == BN_CLICKED && id != ID_BTN_MIDI2QWERTY) {
                 g_toggleStates[id] = !g_toggleStates[id];
                 InvalidateRect(GetDlgItem(hWnd, id), nullptr, TRUE);
-                if (!g_player->midiFileSelected.load(std::memory_order_acquire) &&
+
+                const bool toggleNeedsLoadedMidi = 
+                    id != ID_BTN_88KEY &&
+                    id != ID_BTN_VOLADJ &&
+                    id != ID_BTN_VELOCITY &&
+                    id != ID_BTN_SUSTAIN;
+
+                if (toggleNeedsLoadedMidi &&
+                    !g_player->midiFileSelected.load(std::memory_order_acquire) &&
                     !(g_midi2key && g_midi2key->IsActive()) &&
                     !(g_midiConnect && g_midiConnect->IsActive())) {
                     MessageBoxA(hWnd, "Load a MIDI file first or enable MIDI->QWERTY to use advanced features.",
@@ -1771,6 +1833,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_player->toggle_out_of_range_transpose();
                     break;
                 }
+                PersistUiSettings(hWnd);
             }
             else if (id == ID_BTN_TRANSPOSE && code == BN_CLICKED) {
                 if (!g_player->midiFileSelected.load(std::memory_order_acquire) &&
@@ -1968,7 +2031,11 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 // -----------------------------------------------------------------------------
 // Main Entry Point
 // -----------------------------------------------------------------------------
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(
+    _In_ HINSTANCE hInstance,
+    _In_opt_ HINSTANCE hPrevInstance,
+    _In_ LPWSTR lpCmdLine,
+    _In_ int nCmdShow) {
     srand(static_cast<unsigned int>(time(NULL)));
     UniqueHandle singleInstanceMutex(CreateMutexW(nullptr, TRUE, L"Global\\MIDI++_On_Top"));
     g_hSingleInstanceMutex = singleInstanceMutex;
@@ -1987,15 +2054,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         MessageBoxA(nullptr, "Failed to initialize GDI+.", "Error", MB_ICONERROR);
         return -1;
     }
-    static VirtualPianoPlayer player;
-    g_player = &player;
+    try {
+        static VirtualPianoPlayer player;
+        g_player = &player;
+    }
+    catch (const std::exception&) {
+        return 1;
+    }
     RedirectCout();
     auto& cfg = midi::Config::getInstance();
-    std::cout << " ===== MIDI++ v1.0.4.R5 | Developed by Zeph, Tested by Gene =====\n";
+    std::cout << " ===== MIDI++ | Developed by Zeph, Tested by Gene, Fixed by bjurd =====\n";
     std::cout << "Hotkeys:\n";
     std::cout << "  Play/Pause:     " << getReadableKey(cfg.hotkeys.PLAY_PAUSE_KEY) << "\n";
     std::cout << "  Rewind:         " << getReadableKey(cfg.hotkeys.REWIND_KEY) << "\n";
     std::cout << "  Skip:           " << getReadableKey(cfg.hotkeys.SKIP_KEY) << "\n";
+    std::cout << "  Rewind/Skip:    " << cfg.SEEK_STEP_SECONDS << "s per step\n";
+    std::cout << "  Speed up:       " << getReadableKey(cfg.hotkeys.SPEED_UP_KEY) << "\n";
+    std::cout << "  Speed down:     " << getReadableKey(cfg.hotkeys.SPEED_DOWN_KEY) << "\n";
     std::cout << "  Play Stop:      " << getReadableKey(cfg.hotkeys.EMERGENCY_EXIT_KEY) << "\n";
     g_hInst = hInstance;
     HICON hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
@@ -2017,7 +2092,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     RegisterClassExW(&wc);
     g_hMainWnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST,
         wc.lpszClassName,
-        L"MIDI++ v1.0.4.R5",
+        L"MIDI++",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT,
         Layout::WIN_W, Layout::WIN_H,

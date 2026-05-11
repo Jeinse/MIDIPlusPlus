@@ -40,7 +40,6 @@
 #include "resource.h"
 #include "config.hpp"      // Contains midi::Config and configuration definitions
 #include "Transpose.h"
-#include "json.hpp"
 #include "midi_parser.h"
 #include "InputHeader.h"   // For NtUserSendInputCall and GetNtUserSendInputSyscallNumber
 #include "thread_pool.h"   // dp::thread_pool
@@ -185,6 +184,7 @@ public:
     // Other operations
     void release_all_keys();
     void calibrate_volume();
+    void reset_volume();
     void process_tracks(const MidiFile& midi_file);
 
     // Static handle for command event
@@ -212,7 +212,7 @@ public:
     std::chrono::nanoseconds total_adjusted_time{ 0 };
 
     // Returns current adjusted playback time.
-    std::chrono::nanoseconds get_adjusted_time() noexcept;
+    std::chrono::nanoseconds get_adjusted_time() const noexcept;
 
     // Precomputed scan table for key mapping.
     static const std::array<WORD, 256> SCAN_TABLE_AUTO;
@@ -224,6 +224,7 @@ public:
     void setVelocityCurveIndex(size_t index);
     std::string getVelocityCurveName(midi::VelocityCurveType curveType);
     std::string getVelocityKey(int targetVelocity);
+    std::string getVelocityKeypressKeyString(int targetVelocity);
 
     // Sustain settings
     SustainMode currentSustainMode{ SustainMode::IG };
@@ -255,7 +256,6 @@ public:
     void hotkey_listener();
     void emergency_exit();
     bool isTrackEnabled(int trackIndex) const;
-    WORD vkToScanCode(int vk);
     std::condition_variable playback_cv;
     std::mutex playback_cv_mutex;
     unsigned long long last_resume_tsc;
@@ -285,11 +285,11 @@ private:
     void execute_note_event(const NoteEvent& event) noexcept;
     void handle_sustain_event(const NoteEvent& event);
     size_t find_next_event_index(const std::chrono::nanoseconds& target_time);
-    void reset_volume();
     void initializeKeyCache();
     void KeyPress(std::string_view key, bool press);
     int stringToVK(std::string_view keyName);
     void sendVirtualKey(WORD vk, bool is_press);
+    void tapVirtualKey(WORD vk);
     void pressKey(WORD vk);
     void releaseKey(WORD vk);
     void press_key(std::string_view note) noexcept;

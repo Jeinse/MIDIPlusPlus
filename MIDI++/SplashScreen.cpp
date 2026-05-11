@@ -79,7 +79,7 @@ private:
     HBITMAP m_hNoteBitmap;
     HBITMAP m_hSharpBitmap;
     HFONT m_hFont;
-    UINT m_timerID;
+    UINT_PTR m_timerID;
     float m_deltaTime;
     std::chrono::high_resolution_clock::time_point m_lastFrameTime;
     std::vector<MusicalNote> m_notes;
@@ -184,7 +184,7 @@ bool SplashScreen::Initialize(HINSTANCE hInstance) {
     int y = (screenH - m_height) / 2;
 
     m_hwnd = CreateWindowEx(
-        WS_EX_TOPMOST | WS_EX_LAYERED,
+        WS_EX_LAYERED,
         L"MIDI++SplashScreen",
         L"MIDI++",
         WS_POPUP,
@@ -616,7 +616,7 @@ void SplashScreen::DrawTextContent(HDC hdc) {
     HFONT oldFont = (HFONT)SelectObject(hdc, smallFont);
     RECT jokeRect = { 0, m_height / 2, m_width, m_height };
     ::DrawTextW(hdc, jokeText.c_str(), -1, &jokeRect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-    std::wstring versionText = L"v1.0.4.R5 - made by Zeph";
+    std::wstring versionText = L"";
     RECT versionRect = { 0, m_height - 30, m_width, m_height };
     ::DrawTextW(hdc, versionText.c_str(), -1, &versionRect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
