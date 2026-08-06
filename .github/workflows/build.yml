@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: windows-2022   # 使用 VS 2022 工具链
+    runs-on: windows-latest   # 使用 VS 2022 工具链
 
     strategy:
       matrix:
