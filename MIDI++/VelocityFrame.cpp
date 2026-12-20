@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "config.hpp"
 #include "VelocityCurveEditor.hpp"
 #include "Output.hpp"
@@ -80,7 +81,7 @@ void VelocityCurveEditor::DrawGrid(Gdiplus::Graphics& graphics, const RECT& rect
     Gdiplus::Pen borderPen(borderColor, 1);
     Gdiplus::SolidBrush textBrush(textColor);
     Gdiplus::SolidBrush labelTextBrush(tone(p.text));
-    Gdiplus::FontFamily fontFamily(L"Segoe UI");
+    Gdiplus::FontFamily fontFamily(loc::font());
     Gdiplus::Font axisFont(&fontFamily, static_cast<Gdiplus::REAL>(S(11)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::Font labelFont(&fontFamily, static_cast<Gdiplus::REAL>(S(12)), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
 
@@ -153,11 +154,11 @@ void VelocityCurveEditor::DrawGrid(Gdiplus::Graphics& graphics, const RECT& rect
 
     graphics.TranslateTransform(static_cast<Gdiplus::REAL>(S(16)), gridTop + gridHeight / 2);
     graphics.RotateTransform(-90);
-    graphics.DrawString(L"Velocity", -1, &labelFont, Gdiplus::PointF(0, static_cast<Gdiplus::REAL>(-S(8))), &centerFormat, &labelTextBrush);
+    graphics.DrawString(loc::tr(L"Velocity"), -1, &labelFont, Gdiplus::PointF(0, static_cast<Gdiplus::REAL>(-S(8))), &centerFormat, &labelTextBrush);
     graphics.ResetTransform();
 
     // X-axis label
-    graphics.DrawString(L"Step", -1, &labelFont,
+    graphics.DrawString(loc::tr(L"Step"), -1, &labelFont,
         Gdiplus::RectF(gridLeft, gridBottom + S(21), gridWidth, static_cast<Gdiplus::REAL>(S(18))),
         &centerFormat, &labelTextBrush);
 }
@@ -268,29 +269,29 @@ void VelocityCurveEditor::DrawInfoPanel(HDC hdc) {
     RECT label = { S(MARGIN), S(TOP_MARGIN), S(MARGIN + NAME_LABEL_WIDTH), S(TOP_MARGIN + TOP_CONTROL_HEIGHT) };
     SetTextColor(hdc, p.text);
     HGDIOBJ old = SelectObject(hdc, ui::font(dpi, INFO_FONT_SIZE, FW_NORMAL));
-    DrawTextW(hdc, L"Curve name", -1, &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(hdc, loc::tr(L"Curve name"), -1, &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    wchar_t info[512];
+    std::wstring info;
     const bool hovered = hoveredPoint >= 0 && hoveredPoint < POINT_COUNT;
     if (hovered) {
         const int inputVel = (hoveredPoint * MAX_VELOCITY) / (POINT_COUNT - 1);
         const int outputVel = points[hoveredPoint];
         const float velocityRatio = outputVel / static_cast<float>(inputVel ? inputVel : 1);
-        swprintf_s(info, _countof(info),
-            L"Step %d  |  In: %d -> Out: %d  |  Ratio: %.2fx  |  %s (%s)  |  Key: Alt+%c", // replace someday... never
+        info = loc::format(
+            L"Step %d  |  In: %d -> Out: %d  |  Ratio: %.2fx  |  %ls (%ls)  |  Key: Alt+%c",
             hoveredPoint + 1, inputVel, outputVel, velocityRatio,
-            GetDynamicText(outputVel), GetPlayingFeelText(velocityRatio),
+            GetDynamicText(outputVel), loc::tr(GetPlayingFeelText(velocityRatio)),
             GetKeyForPoint(hoveredPoint));
     }
     else {
-        swprintf_s(info, _countof(info), L"%s", statusText.empty()
-            ? L"Drag the points or draw across the grid. Hold Alt while dragging to bend the neighbors too."
-            : statusText.c_str());
+        info = statusText.empty()
+            ? loc::tr(L"Drag the points or draw across the grid. Hold Alt while dragging to bend the neighbors too.")
+            : statusText;
     }
     RECT strip = { S(MARGIN), S(INFO_TOP), rc.right - S(MARGIN), S(INFO_TOP) + S(22) };
     SetTextColor(hdc, hovered ? p.text : p.subtext);
     SelectObject(hdc, ui::font(dpi, INFO_FONT_SIZE, hovered ? FW_SEMIBOLD : FW_NORMAL));
-    DrawTextW(hdc, info, -1, &strip, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    DrawTextW(hdc, info.c_str(), -1, &strip, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(hdc, old);
 }
 
@@ -486,7 +487,7 @@ void VelocityCurveEditor::SaveCurve() {
     name.erase(name.find_last_not_of(" \t") + 1);
 
     if (name.empty()) {
-        MessageBoxW(hwndEditor, L"Please enter a name for the curve.", L"Error", MB_OK | MB_ICONWARNING);
+        MessageBoxW(hwndEditor, loc::tr(L"Please enter a name for the curve."), loc::tr(L"Error"), MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -500,8 +501,8 @@ void VelocityCurveEditor::SaveCurve() {
 
     int index = 0;
     if (it != curves.end()) {
-        int ret = MessageBoxW(hwndEditor, L"A curve with this name already exists. Overwrite?",
-            L"Confirm Overwrite", MB_YESNO | MB_ICONQUESTION);
+        int ret = MessageBoxW(hwndEditor, loc::tr(L"A curve with this name already exists. Overwrite?"),
+            loc::tr(L"Confirm Overwrite"), MB_YESNO | MB_ICONQUESTION);
         if (ret != IDYES)
             return;
         *it = curve;
@@ -513,7 +514,7 @@ void VelocityCurveEditor::SaveCurve() {
     }
 
     currentPreset = name;
-    statusText = L"Saved \"" + widen(name) + L"\" and switched playback to it.";
+    statusText = loc::format(L"Saved \"%ls\" and switched playback to it.", widen(name).c_str());
     if (onSaved)
         onSaved(5 + index);
     InvalidateCurveArea();
@@ -537,7 +538,7 @@ bool VelocityCurveEditor::Create(HWND parent, int curveIndex, std::function<void
     hwndParent = parent;
     onSaved = std::move(saved);
 
-    std::wstring name = L"Custom Curve";
+    std::wstring name = loc::tr(L"Custom Curve");
     const auto& custom = midi::Config::getInstance().playback.customVelocityCurves;
     if (curveIndex >= 5 && curveIndex - 5 < static_cast<int>(custom.size())) {
         const auto& c = custom[static_cast<size_t>(curveIndex - 5)];
@@ -576,7 +577,7 @@ bool VelocityCurveEditor::Create(HWND parent, int curveIndex, std::function<void
     hwndEditor = CreateWindowExW(
         ex,
         WINDOW_CLASS_NAME,
-        L"Velocity Curve Editor",
+        loc::tr(L"Velocity Curve Editor"),
         style,
         xPos, yPos, width, height,
         parent, nullptr, GetModuleHandle(nullptr), this
@@ -612,7 +613,7 @@ void VelocityCurveEditor::CreateControls() {
     SendMessageW(hwndCurveName, EM_SETLIMITTEXT, 60, 0);
 
     hwndGridlines = CreateWindowW(
-        L"BUTTON", L"Grid",
+        L"BUTTON", loc::tr(L"Grid"),
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
         0, 0, 0, 0,
         hwndEditor, reinterpret_cast<HMENU>(ID_VCURVE_GRIDLINES), GetModuleHandle(nullptr), nullptr
@@ -633,7 +634,7 @@ void VelocityCurveEditor::CreateButton(const wchar_t* text, int id) {
     CreateWindowExW(
         0,
         L"BUTTON",
-        text,
+        loc::tr(text, id == ID_VCURVE_LOG ? L"curve.Log" : nullptr),
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 0, 0,
         hwndEditor,

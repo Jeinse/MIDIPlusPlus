@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "LegitWindow.hpp"
 #include "Widgets.hpp"
 #include "config.hpp"
@@ -18,7 +19,7 @@ namespace {
     int S(int v) { return MulDiv(v, g_dpi, 96); }
 
     HWND make(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
-        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h), parent,
+        HWND c = CreateWindowExW(0, cls, loc::tr(text), WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h), parent,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui::font(g_dpi, 12, FW_NORMAL)), TRUE);
         return c;
@@ -46,7 +47,7 @@ namespace {
     void fill(HWND wnd) {
         const auto& l = midi::Config::getInstance().legit;
         g_enabled = l.ENABLED;
-        SetDlgItemTextW(wnd, ID_ENABLE, g_enabled ? L"Legit mode: On" : L"Legit mode: Off");
+        SetDlgItemTextW(wnd, ID_ENABLE, loc::tr(g_enabled ? L"Legit mode: On" : L"Legit mode: Off"));
         InvalidateRect(GetDlgItem(wnd, ID_ENABLE), nullptr, TRUE);
         set_num(wnd, ID_TIMING, l.TIMING_VARIATION * 100.0);
         set_num(wnd, ID_SKIP, l.NOTE_SKIP_CHANCE * 100.0);
@@ -84,15 +85,15 @@ namespace {
             make(wnd, L"button", L"", BS_OWNERDRAW | WS_TABSTOP, 14, 80, 160, 26, ID_ENABLE);
             struct Row { const wchar_t* label; int id; const wchar_t* unit; };
             const Row rows[] = {
-                { L"Timing variation", ID_TIMING, L"% off the beat" },
-                { L"Skipped notes", ID_SKIP, L"% of notes" },
-                { L"Random pauses", ID_PAUSE, L"% of chords" },
+                { L"Timing variation", ID_TIMING, L"off the beat" },
+                { L"Skipped notes", ID_SKIP, L"of notes" },
+                { L"Random pauses", ID_PAUSE, L"of chords" },
             };
             int y = 118;
             for (const Row& r : rows) {
                 make(wnd, L"static", r.label, 0, 14, y + 3, 110, 20, 0);
                 ui::theme_control(make(wnd, L"edit", L"", ES_NUMBER | ES_RIGHT | WS_BORDER | WS_TABSTOP, 128, y, 50, 22, r.id), L"DarkMode_CFD");
-                make(wnd, L"static", r.unit, 0, 186, y + 3, 150, 20, 0);
+                make(wnd, L"static", (std::wstring(L"% ") + loc::tr(r.unit)).c_str(), 0, 186, y + 3, 150, 20, 0);
                 y += 30;
             }
             make(wnd, L"static", L"Pause length", 0, 14, y + 3, 110, 20, 0);
@@ -114,7 +115,7 @@ namespace {
             switch (LOWORD(wp)) {
             case ID_ENABLE:
                 g_enabled = !g_enabled;
-                SetDlgItemTextW(wnd, ID_ENABLE, g_enabled ? L"Legit mode: On" : L"Legit mode: Off");
+                SetDlgItemTextW(wnd, ID_ENABLE, loc::tr(g_enabled ? L"Legit mode: On" : L"Legit mode: Off"));
                 InvalidateRect(GetDlgItem(wnd, ID_ENABLE), nullptr, TRUE);
                 break;
             case ID_APPLY:
@@ -191,7 +192,7 @@ void ShowLegitWindow(HWND owner, HFONT, std::function<void()> onApply) {
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_TOOLWINDOW);
     RECT o{};
     GetWindowRect(owner, &o);
-    g_wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MIDI++Legit", L"Legit Mode", style,
+    g_wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"MIDI++Legit", loc::tr(L"Legit Mode"), style,
         o.left + S(260), o.top + S(120), r.right - r.left, r.bottom - r.top, owner, nullptr, inst, nullptr);
     ShowWindow(g_wnd, SW_SHOWNORMAL);
 }

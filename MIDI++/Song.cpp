@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "Song.hpp"
 #include <windows.h>
 #include <algorithm>
@@ -588,8 +589,6 @@ std::shared_ptr<Song> load_song(const std::filesystem::path& path, const LoadOpt
     for (size_t i = 0; i < nt; ++i) {
         SongTrack& info = song->tracks[i];
         const Stat& st = stats[i];
-        if (info.name.empty())
-            info.name = "Track " + std::to_string(i + 1);
         uint64_t best = 0;
         for (int ch = 0; ch < 16; ++ch)
             if (st.chans[ch] > best) {
@@ -599,6 +598,9 @@ std::shared_ptr<Song> load_song(const std::filesystem::path& path, const LoadOpt
         info.instrument = info.program >= 0 ? gm_name(info.program) : info.channel == 9 ? "Drum Kit" : gm_name(0);
         if (opt.detectDrums && info.notes)
             info.drums = std::min(drum_confidence(info, st), 1.0) >= 0.8;
+        // Only name anonymous tracks after detection, which examines the original metadata.
+        if (info.name.empty())
+            info.name = loc::tr("Track ") + std::to_string(i + 1);
     }
     if (progress)
         progress->store(100, std::memory_order_relaxed);

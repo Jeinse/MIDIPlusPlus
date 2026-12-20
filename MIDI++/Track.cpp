@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "TrackControl.hpp"
 #include "Output.hpp"
 #include "Widgets.hpp"
@@ -59,7 +60,6 @@ TrackControl::TrackControl()
     , m_hFont(nullptr)
     , m_hBoldFont(nullptr)
 {
-    MakeFonts();
 }
 
 TrackControl::~TrackControl() {
@@ -72,6 +72,7 @@ bool TrackControl::Create(HWND hParentWnd, int x, int y, int width, int height) 
         return false;
     }
 
+    MakeFonts();
     m_hParentWnd = hParentWnd;
     m_x = x;
     m_y = y;
@@ -115,8 +116,8 @@ void TrackControl::InitializeDefaultTracks() {
     // Initialize with a default track
     std::vector<TrackInfo> defaultTracks;
     TrackInfo defaultTrack;
-    defaultTrack.trackName = "No tracks loaded";
-    defaultTrack.instrumentName = "Load a MIDI file to see tracks";
+    defaultTrack.trackName = loc::tr("No tracks loaded");
+    defaultTrack.instrumentName = loc::tr("Load a MIDI file to see tracks");
     defaultTrack.noteCount = 0;
     defaultTrack.channel = -1;
     defaultTrack.programNumber = -1;
@@ -153,9 +154,10 @@ void TrackControl::MakeFonts() {
     LOGFONTW lf = {};
     lf.lfHeight = -S(12);
     lf.lfQuality = CLEARTYPE_QUALITY;
-    wcscpy_s(lf.lfFaceName, L"Segoe UI");
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcscpy_s(lf.lfFaceName, loc::font());
     m_hFont = CreateFontIndirectW(&lf);
-    lf.lfHeight = -S(9);
+    lf.lfHeight = -S(10);
     lf.lfWeight = FW_BOLD;
     m_hBoldFont = CreateFontIndirectW(&lf);
 }
@@ -384,7 +386,7 @@ void TrackControl::DrawHeaders(HDC hdc) {
     for (int i = 0; i < 9; ++i) {
         int x = GetColumnPosition(static_cast<Column>(i));
         RECT textRect = { x, 0, x + GetColumnWidth(static_cast<Column>(i)), HeaderH() };
-        DrawTextW(hdc, headers[i], -1, &textRect, alignments[i] | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(hdc, loc::tr(headers[i]), -1, &textRect, alignments[i] | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     SelectObject(hdc, hOldFont);
 }
@@ -499,7 +501,7 @@ void TrackControl::DrawTrack(HDC hdc, int index, int yPos) {
 
     textRect.left = GetColumnPosition(Column::Program);
     textRect.right = textRect.left + GetColumnWidth(Column::Program);
-    std::string program = track.isDrums ? "Drums: " + track.instrumentName : track.instrumentName;
+    std::string program = track.isDrums ? loc::tr("Drums: ") + track.instrumentName : track.instrumentName;
     SetTextColor(hdc, c.dim);
     DrawTextW(hdc, Wide(program).c_str(), -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 

@@ -28,6 +28,10 @@
 * **Tempo, key, velocity curves, legit mode, mute and solo per track, light and dark theme.**
 * **Auto-transpose:** finds the song's key and moves the game piano so more notes land on plain keys, while the song keeps its pitch. Turn it on with `AUTO_TRANSPOSE.ENABLED` in `config.json`.
 
+## 简体中文版
+
+`zh_cn` 分支默认加载 EXE 旁的 `Localization/zh-CN.json`。构建、打包、补充译文及同步上游的步骤见[简体中文版维护指南](docs/zh-CN.md)。
+
 ## Quick Start
 1. Download the latest release, unzip it and run `MIDI++.exe`.
 2. Put `.mid` files in the `midi` folder and pick a song.

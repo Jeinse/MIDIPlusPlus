@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "config.hpp"
 #include "Input.hpp"
 #include <windows.h>
@@ -25,7 +26,7 @@ namespace midi {
                 out = it->get<T>();
             }
             catch (const json::exception&) {
-                warn.push_back(where + key + " has the wrong type, using the default");
+                warn.push_back(where + key + loc::tr(" has the wrong type, using the default"));
             }
         }
 
@@ -40,7 +41,7 @@ namespace midi {
         void clamp_to(T& v, T lo, T hi, const char* key, Warnings& warn, const std::string& where) {
             if (v < lo || v > hi) {
                 T c = std::clamp(v, lo, hi);
-                warn.push_back(where + key + " = " + text(v) + " is out of range, using " + text(c));
+                warn.push_back(where + key + " = " + text(v) + loc::tr(" is out of range, using ") + text(c));
                 v = c;
             }
         }
@@ -75,7 +76,7 @@ namespace midi {
             if (input::parse_vk(v))
                 out = v;
             else
-                warn.push_back(std::string("HOTKEY_SETTINGS.") + key + " '" + v + "' is not a key, using " + out);
+                warn.push_back(std::string("HOTKEY_SETTINGS.") + key + " '" + v + loc::tr("' is not a key, using ") + out);
         }
 
     }
@@ -185,7 +186,7 @@ namespace midi {
 
         std::ifstream file(path, std::ios::binary);
         if (!file) {
-            warn.push_back("config.json not found, wrote a fresh one");
+            warn.push_back(loc::tr("config.json not found, wrote a fresh one"));
             return warn;
         }
         json j = json::parse(file, nullptr, false, true);
@@ -195,7 +196,7 @@ namespace midi {
             std::filesystem::path bad = path;
             bad.replace_filename("config.broken.json");
             std::filesystem::rename(path, bad, ec);
-            warn.push_back("config.json could not be read, moved it to config.broken.json and used the defaults");
+            warn.push_back(loc::tr("config.json could not be read, moved it to config.broken.json and used the defaults"));
             return warn;
         }
         raw_ = j;
@@ -206,7 +207,7 @@ namespace midi {
             if (it == j.end())
                 return empty;
             if (!it->is_object()) {
-                warn.push_back(std::string(name) + " is not an object, using the defaults");
+                warn.push_back(std::string(name) + loc::tr(" is not an object, using the defaults"));
                 return empty;
             }
             return *it;
@@ -234,9 +235,9 @@ namespace midi {
             pick(s, "TRANSPOSE_UP_KEY", up, warn, "AUTO_TRANSPOSE.");
             pick(s, "TRANSPOSE_DOWN_KEY", down, warn, "AUTO_TRANSPOSE.");
             if (input::parse_vk(up)) auto_transpose.TRANSPOSE_UP_KEY = up;
-            else warn.push_back("AUTO_TRANSPOSE.TRANSPOSE_UP_KEY '" + up + "' is not a key");
+            else warn.push_back("AUTO_TRANSPOSE.TRANSPOSE_UP_KEY '" + up + loc::tr("' is not a key"));
             if (input::parse_vk(down)) auto_transpose.TRANSPOSE_DOWN_KEY = down;
-            else warn.push_back("AUTO_TRANSPOSE.TRANSPOSE_DOWN_KEY '" + down + "' is not a key");
+            else warn.push_back("AUTO_TRANSPOSE.TRANSPOSE_DOWN_KEY '" + down + loc::tr("' is not a key"));
         }
 
         {
@@ -284,7 +285,7 @@ namespace midi {
                 playback.noteHandlingMode = stringToNoteHandlingMode(it->get<std::string>());
             }
             catch (const std::exception&) {
-                warn.push_back("STACKED_NOTE_HANDLING_MODE must be FIFO, LIFO or NoHandling, using LIFO");
+                warn.push_back(loc::tr("STACKED_NOTE_HANDLING_MODE must be FIFO, LIFO or NoHandling, using LIFO"));
             }
         }
 
@@ -292,13 +293,13 @@ namespace midi {
             for (const json& c : *it) {
                 CustomVelocityCurve curve;
                 if (!c.is_object() || !c.contains("name") || !c["name"].is_string() || !c.contains("values")) {
-                    warn.push_back("CUSTOM_VELOCITY_CURVES has a curve without a name or values, skipped it");
+                    warn.push_back(loc::tr("CUSTOM_VELOCITY_CURVES has a curve without a name or values, skipped it"));
                     continue;
                 }
                 curve.name = c["name"].get<std::string>();
                 const json& v = c["values"];
                 if (curve.name.empty() || !v.is_array() || v.size() != 32) {
-                    warn.push_back("velocity curve '" + curve.name + "' needs a name and 32 values, skipped it");
+                    warn.push_back(loc::format("velocity curve '%s' needs a name and 32 values, skipped it", curve.name.c_str()));
                     continue;
                 }
                 bool ok = true;
@@ -312,7 +313,7 @@ namespace midi {
                 if (ok)
                     playback.customVelocityCurves.push_back(std::move(curve));
                 else
-                    warn.push_back("velocity curve '" + curve.name + "' has a value that is not a number, skipped it");
+                    warn.push_back(loc::format("velocity curve '%s' has a value that is not a number, skipped it", curve.name.c_str()));
             }
         }
 
@@ -368,27 +369,27 @@ namespace midi {
 
         if (auto it = j.find("KEY_MAPPINGS"); it != j.end()) {
             if (!it->is_object()) {
-                warn.push_back("KEY_MAPPINGS is not an object, using the default keys");
+                warn.push_back(loc::tr("KEY_MAPPINGS is not an object, using the default keys"));
             }
             else {
                 for (const auto& [mode, m] : it->items()) {
                     if (!m.is_object()) {
-                        warn.push_back("KEY_MAPPINGS." + mode + " is not an object, skipped it");
+                        warn.push_back("KEY_MAPPINGS." + mode + loc::tr(" is not an object, skipped it"));
                         continue;
                     }
                     std::map<std::string, std::string> keys;
                     for (const auto& [note, key] : m.items()) {
                         if (!key.is_string() || noteNameToMidi(note) < 0) {
-                            warn.push_back("KEY_MAPPINGS." + mode + "." + note + " is not a note to key mapping, skipped it");
+                            warn.push_back("KEY_MAPPINGS." + mode + "." + note + loc::tr(" is not a note to key mapping, skipped it"));
                             continue;
                         }
                         std::string k = key.get<std::string>();
                         if (!input::parse_key(k))
-                            warn.push_back("KEY_MAPPINGS." + mode + "." + note + " uses '" + k + "', which is not a key");
+                            warn.push_back("KEY_MAPPINGS." + mode + "." + note + loc::format(" uses '%s', which is not a key", k.c_str()));
                         keys[note] = std::move(k);
                     }
                     if (keys.empty())
-                        warn.push_back("KEY_MAPPINGS." + mode + " is empty, using the default keys");
+                        warn.push_back("KEY_MAPPINGS." + mode + loc::tr(" is empty, using the default keys"));
                     else
                         key_mappings[mode] = std::move(keys);
                 }

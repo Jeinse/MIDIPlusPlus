@@ -32,6 +32,7 @@
     <ClCompile Include="KSMidi.cpp"><Filter>Source Files\Engine</Filter></ClCompile>
     <ClCompile Include="LegitWindow.cpp"><Filter>Source Files\UI</Filter></ClCompile>
     <ClCompile Include="LiveMidi.cpp"><Filter>Source Files\Engine</Filter></ClCompile>
+    <ClCompile Include="Localization\Localization.cpp"><Filter>Source Files\UI</Filter></ClCompile>
     <ClCompile Include="MIDI++.cpp"><Filter>Source Files\UI</Filter></ClCompile>
     <ClCompile Include="Output.cpp"><Filter>Source Files\Engine</Filter></ClCompile>
     <ClCompile Include="Player.cpp"><Filter>Source Files\Engine</Filter></ClCompile>
@@ -49,6 +50,7 @@
     <ClInclude Include="KSMidi.h"><Filter>Header Files\Engine</Filter></ClInclude>
     <ClInclude Include="LegitWindow.hpp"><Filter>Header Files\UI</Filter></ClInclude>
     <ClInclude Include="LiveMidi.hpp"><Filter>Header Files\Engine</Filter></ClInclude>
+    <ClInclude Include="Localization\Localization.hpp"><Filter>Header Files\UI</Filter></ClInclude>
     <ClInclude Include="Output.hpp"><Filter>Header Files\Engine</Filter></ClInclude>
     <ClInclude Include="Player.hpp"><Filter>Header Files\Engine</Filter></ClInclude>
     <ClInclude Include="resource.h"><Filter>Header Files\UI</Filter></ClInclude>
@@ -67,6 +69,7 @@
     <Image Include="logo.png"><Filter>Resource Files</Filter></Image>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Localization\zh-CN.json"><Filter>Resource Files</Filter></None>
     <None Include="config.json" />
   </ItemGroup>
 </Project>

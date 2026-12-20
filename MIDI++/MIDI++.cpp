@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "Player.hpp"
 #include "LiveMidi.hpp"
 #include "LegitWindow.hpp"
@@ -17,7 +18,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -178,12 +178,9 @@ namespace {
         return s;
     }
 
-    void say(const char* fmt, ...) {
-        char buf[2048];
-        va_list ap;
-        va_start(ap, fmt);
-        vsnprintf(buf, sizeof(buf), fmt, ap);
-        va_end(ap);
+    template<class... Args>
+    void say(const char* fmt, Args... args) {
+        const auto buf = loc::format(fmt, args...);
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t ts[16];
@@ -222,7 +219,7 @@ namespace {
             cfg().saveToFile("config.json");
         }
         catch (const std::exception& e) {
-            say("[Config] %s", e.what());
+            say("[Config] %s", loc::tr(e.what()));
         }
     }
 
@@ -230,7 +227,7 @@ namespace {
         wchar_t t[256] = {};
         GetWindowTextW(h, t, 256);
         std::string s = narrow(t);
-        return s.empty() ? "the game window" : s;
+        return s.empty() ? loc::tr("the game window") : s;
     }
 
     bool ours(HWND h) {
@@ -315,7 +312,7 @@ namespace {
             ShowWindow(t, SW_RESTORE);
         if (root(GetForegroundWindow()) != t)
             SetForegroundWindow(t);
-        say("[Keys] %s into: %s", what, window_title(t).c_str());
+        say("[Keys] %s into: %s", loc::tr(what), window_title(t).c_str());
         check_elevation(t);
     }
 
@@ -383,7 +380,7 @@ namespace {
         bool now = playing();
         if (now != g.wasPlaying) {
             g.wasPlaying = now;
-            SetDlgItemTextW(g.wnd, ID_BTN_PLAY, now ? L"Pause" : L"Play");
+            SetDlgItemTextW(g.wnd, ID_BTN_PLAY, loc::tr(now ? L"Pause" : L"Play"));
             redraw(ID_BTN_PLAY);
         }
         LONG ex = GetWindowLongW(g.wnd, GWL_EXSTYLE);
@@ -441,13 +438,13 @@ namespace {
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, sel ? p.selectText : p.fieldText);
         HGDIOBJ old = SelectObject(hdc, ui::font(g.dpi, 12, FW_NORMAL));
-        std::wstring name = it.name == L".." ? std::wstring(L"Back") : it.name;
+        std::wstring name = it.name == L".." ? std::wstring(loc::tr(L"Back")) : it.name;
         DrawTextW(hdc, name.c_str(), -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         SelectObject(hdc, old);
     }
 
     HWND control(const wchar_t* cls, const wchar_t* text, DWORD style, int id = 0, DWORD ex = 0) {
-        HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, g.wnd,
+        HWND c = CreateWindowExW(ex, cls, loc::tr(text), WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, g.wnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g.inst, nullptr);
         SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui::font(g.dpi, 12, FW_NORMAL)), FALSE);
         return c;
@@ -516,7 +513,7 @@ namespace {
         auto at = [&](int id, int x, int y, int w, int hh) { put(GetDlgItem(g.wnd, id), x, y, w, hh); };
         g.panels.clear();
         g.frames.clear();
-        auto panel = [&](const wchar_t* title, int x, int y, int w, int hh) { g.panels.push_back({ { x, y, x + w, y + hh }, title }); };
+        auto panel = [&](const wchar_t* title, int x, int y, int w, int hh) { g.panels.push_back({ { x, y, x + w, y + hh }, loc::tr(title) }); };
         auto frame = [&](HWND h, int x, int y, int w, int hh) {
             put(h, x, y, w, hh);
             g.frames.push_back({ x - 1, y - 1, x + w + 1, y + hh + 1 });
@@ -628,8 +625,8 @@ namespace {
             at(ID_CHK_GAME, x, r1, w, bh);
             at(ID_CHK_TOP, x, r2, half, bh);
             at(ID_CHK_DARK, x + half + gap, r2, w - half - gap, bh);
-            put(g.opacityLabel, x, r3, S(48), bh);
-            put(g.opacity.hwnd(), x + S(48), r3, w - S(48), bh);
+            put(g.opacityLabel, x, r3, S(52), bh);
+            put(g.opacity.hwnd(), x + S(52), r3, w - S(52), bh);
             at(ID_BTN_FOLDER, x, r4, w, bh);
             at(ID_BTN_STOP, x, r5, w, bh);
         }
@@ -845,7 +842,7 @@ namespace {
                 sel = static_cast<int>(i);
         }
         if (g.devices.empty())
-            SendMessageW(g.devCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"No MIDI input devices"));
+            SendMessageW(g.devCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(loc::tr(L"No MIDI input devices")));
         SendMessageW(g.devCombo, CB_SETCURSEL, sel, 0);
     }
 
@@ -857,7 +854,7 @@ namespace {
     void fill_curves() {
         SendMessageW(g.curveCombo, CB_RESETCONTENT, 0, 0);
         for (const wchar_t* n : { L"Linear Coarse", L"Linear Fine", L"Improved Low Volume", L"Logarithmic", L"Exponential" })
-            SendMessageW(g.curveCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(n));
+            SendMessageW(g.curveCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(loc::tr(n)));
         for (const auto& c : cfg().playback.customVelocityCurves)
             SendMessageW(g.curveCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(widen(c.name).c_str()));
         int count = static_cast<int>(SendMessageW(g.curveCombo, CB_GETCOUNT, 0, 0));
@@ -895,7 +892,7 @@ namespace {
     void start_live(out::Mode m) {
         const live::Device* dev = chosen_device();
         if (!dev) {
-            MessageBoxW(g.wnd, L"No MIDI input device found.\nPlug in your keyboard or start loopMIDI / LoopBe, then press Refresh MIDI.",
+            MessageBoxW(g.wnd, loc::tr(L"No MIDI input device found.\nPlug in your keyboard or start loopMIDI / LoopBe, then press Refresh MIDI."),
                 L"MIDI++", MB_OK | MB_ICONWARNING);
             return;
         }
@@ -908,7 +905,7 @@ namespace {
             if (m == out::Mode::MidiConnect)
                 out::sink(m).end();
             say("[MIDI] Could not open %s: %s", narrow(dev->name).c_str(), narrow(err).c_str());
-            std::wstring text = L"Could not open " + dev->name + L":\n" + err;
+            std::wstring text = loc::tr(L"Could not open ") + dev->name + L":\n" + err;
             MessageBoxW(g.wnd, text.c_str(), L"MIDI++", MB_OK | MB_ICONERROR);
             return;
         }
@@ -920,9 +917,9 @@ namespace {
             out::calibrate_volume();
         show_live_rows(true);
         if (m == out::Mode::MidiConnect)
-            say("[MidiConnect] ENABLED on %s through %s (NumLock is kept on while it runs)", narrow(dev->name).c_str(), narrow(live::path()).c_str());
+            say("[MidiConnect] ENABLED on %s through %s (NumLock is kept on while it runs)", narrow(dev->name).c_str(), narrow(loc::tr(live::path())).c_str());
         else
-            say("[MIDI->QWERTY] ENABLED on %s through %s", narrow(dev->name).c_str(), narrow(live::path()).c_str());
+            say("[MIDI->QWERTY] ENABLED on %s through %s", narrow(dev->name).c_str(), narrow(loc::tr(live::path())).c_str());
         redraw(ID_BTN_MIDI2QWERTY);
         redraw(ID_BTN_MIDICONNECT);
         refresh_piano_keys();
@@ -959,8 +956,8 @@ namespace {
             std::vector<TrackControl::TrackInfo> rows;
             for (int ch = 0; ch < 16; ++ch) {
                 TrackControl::TrackInfo info;
-                info.trackName = "Channel " + std::to_string(ch + 1);
-                info.instrumentName = ch == 9 ? "Live input, drum channel" : "Live input";
+                info.trackName = loc::tr("Channel ") + std::to_string(ch + 1);
+                info.instrumentName = loc::tr(ch == 9 ? "Live input, drum channel" : "Live input");
                 info.noteCount = -1;
                 info.channel = ch;
                 rows.push_back(std::move(info));
@@ -986,7 +983,7 @@ namespace {
                 const SongTrack& s = g.song->tracks[i];
                 TrackControl::TrackInfo info;
                 info.trackName = s.name;
-                info.instrumentName = s.instrument;
+                info.instrumentName = loc::tr(s.instrument.c_str());
                 info.noteCount = static_cast<int>(std::min<uint64_t>(s.notes, INT_MAX));
                 info.channel = s.channel;
                 info.programNumber = s.program;
@@ -1010,8 +1007,8 @@ namespace {
 
     void show_song() {
         if (!g.song) {
-            g.lcd.set_text(g.loading ? L"Loading " + g.loadingPath.filename().wstring() + L"..." : std::wstring(L"No song loaded"),
-                L"Pick a MIDI file on the left and press Load, or double click it.");
+            g.lcd.set_text(g.loading ? loc::tr(L"Loading ") + g.loadingPath.filename().wstring() + L"..." : std::wstring(loc::tr(L"No song loaded")),
+                loc::tr(L"Pick a MIDI file on the left and press Load, or double click it."));
             return;
         }
         const Song& s = *g.song;
@@ -1027,15 +1024,15 @@ namespace {
         int active = 0;
         for (const auto& t : s.tracks)
             active += t.notes > 0;
-        std::wstring info = thousands(s.notes) + L" notes, " + std::to_wstring(active) + (active == 1 ? L" track, " : L" tracks, ");
+        std::wstring info = thousands(s.notes) + loc::tr(L" notes, ") + std::to_wstring(active) + loc::tr(active == 1 ? L" track, " : L" tracks, ");
         wchar_t bpm[32];
         swprintf_s(bpm, L"%.0f BPM", s.bpm);
         info += bpm;
         info += L", " + std::to_wstring(s.tsNum) + L"/" + std::to_wstring(s.tsDen) + L", " + fmt_time(s.length);
         if (s.peakNotesPerSec >= 2000)
-            info += L", black MIDI";
+            info += loc::tr(L", black MIDI");
         if (cfg().legit.ENABLED)
-            info += L", legit";
+            info += loc::tr(L", legit");
         std::wstring title;
         for (wchar_t ch : s.path.stem().wstring()) {
             if (ch == L'_')
@@ -1104,37 +1101,29 @@ namespace {
             }
         }
         HWND t = input::target();
-        std::wstring left = L"Target: " + (t && IsWindow(t) ? widen(window_title(t)) : std::wstring(L"none"));
+        std::wstring left = loc::tr(L"Target: ") + (t && IsWindow(t) ? widen(window_title(t)) : std::wstring(loc::tr(L"none")));
         const auto& p = cfg().playback;
-        left += p.output == midi::OutputMode::MidiConnect ? L"  |  MidiConnect" : (p.keys88 ? L"  |  88 keys" : L"  |  61 keys");
+        left += p.output == midi::OutputMode::MidiConnect ? L"  |  MidiConnect" : loc::tr(p.keys88 ? L"  |  88 keys" : L"  |  61 keys");
         if (p.output != midi::OutputMode::MidiConnect && p.typedKeys)
-            left += L", typed";
+            left += loc::tr(L", typed");
         int batch = g.player.batching();
-        left += L"  |  batching " + (batch ? std::to_wstring(batch) + L" ms" : std::wstring(L"off"));
+        left += loc::tr(L"  |  batching ") + (batch ? std::to_wstring(batch) + L" ms" : std::wstring(loc::tr(L"off")));
         if (p.batchMs < 0)
-            left += L" (auto)";
-        wchar_t buf[96];
-        std::wstring right = thousands(static_cast<uint64_t>(g.notesPerSec)) + L" notes/s  |  " + thousands(static_cast<uint64_t>(g.keysPerSec)) + L" keys/s";
-        if (g.merged >= 0.5) {
-            swprintf_s(buf, L"  |  %.0f%% merged", g.merged);
-            right += buf;
-        }
-        swprintf_s(buf, L"  |  delay %.1f ms, worst %.1f ms", g.delivery.avgUs / 1000.0, g.delivery.maxUs / 1000.0);
-        right += buf;
-        if (g.keyCost > 0.0) {
-            swprintf_s(buf, L"  |  %.0f us per key", g.keyCost);
-            right += buf;
-        }
+            left += loc::tr(L" (auto)");
+        std::wstring right = thousands(static_cast<uint64_t>(g.notesPerSec)) + loc::tr(L" notes/s  |  ") + thousands(static_cast<uint64_t>(g.keysPerSec)) + loc::tr(L" keys/s");
+        if (g.merged >= 0.5)
+            right += loc::format(L"  |  %.0f%% merged", g.merged);
+        right += loc::format(L"  |  delay %.1f ms, worst %.1f ms", g.delivery.avgUs / 1000.0, g.delivery.maxUs / 1000.0);
+        if (g.keyCost > 0.0)
+            right += loc::format(L"  |  %.0f us per key", g.keyCost);
         if (g.userMods && (playing() || live::active()))
-            right += std::wstring(L"  |  keys wait while you hold ") + (g.userMods & input::Ctrl ? L"Ctrl" : g.userMods & input::Alt ? L"Alt" : L"Win");
+            right += std::wstring(loc::tr(L"  |  keys wait while you hold ")) + (g.userMods & input::Ctrl ? L"Ctrl" : g.userMods & input::Alt ? L"Alt" : L"Win");
         g.status.set(left, right);
 
-        wchar_t lat[96];
-        if (live::active() && live::messages() != g.liveBase)
-            swprintf_s(lat, L"%.1f us avg, %.0f us worst", g.delivery.avgUs, g.delivery.maxUs);
-        else
-            swprintf_s(lat, live::active() ? L"Waiting for notes" : L"Live input off");
-        SetWindowTextW(g.latency, lat);
+        const std::wstring lat = live::active() && live::messages() != g.liveBase
+            ? loc::format(L"%.1f us avg, %.0f us worst", g.delivery.avgUs, g.delivery.maxUs)
+            : loc::tr(live::active() ? L"Waiting for notes" : L"Live input off");
+        SetWindowTextW(g.latency, lat.c_str());
     }
 
     TransposePlan plan_transpose() {
@@ -1160,7 +1149,7 @@ namespace {
             return 0;
         }
         say("[TRANSPOSE] %s (%.0f%%), game %+d: out of range %d -> %d, shift/ctrl %d -> %d, same key %d -> %d",
-            p.key.c_str(), p.keyConfidence * 100.0, p.semitones, p.unshifted.outOfRange, p.outOfRange,
+            loc::tr(p.key.c_str()), p.keyConfidence * 100.0, p.semitones, p.unshifted.outOfRange, p.outOfRange,
             p.unshifted.needsModifier, p.needsModifier, p.unshifted.sameKeyCollisions, p.sameKeyCollisions);
         return p.semitones;
     }
@@ -1222,7 +1211,7 @@ namespace {
         g.compact = on;
         for (HWND c = GetWindow(g.wnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
             ShowWindow(c, !on || in_compact(c) ? SW_SHOWNA : SW_HIDE);
-        SetDlgItemTextW(g.wnd, ID_BTN_COMPACT, on ? L"Full" : L"Compact");
+        SetDlgItemTextW(g.wnd, ID_BTN_COMPACT, loc::tr(on ? L"Full" : L"Compact"));
         RECT wr{}, cr{};
         GetWindowRect(g.wnd, &wr);
         GetClientRect(g.wnd, &cr);
@@ -1254,15 +1243,15 @@ namespace {
         const int64_t pos = g.song ? std::clamp<int64_t>(g.player.position(), 0, g.song->length) : 0;
         const bool ready = g.loopA >= 0 && g.loopB > g.loopA;
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, 1, L"Off");
-        AppendMenuW(menu, MF_STRING, 2, L"Whole song");
-        AppendMenuW(menu, MF_STRING | (ready ? 0 : MF_GRAYED), 3, L"Section from A to B");
+        AppendMenuW(menu, MF_STRING, 1, loc::tr(L"Off"));
+        AppendMenuW(menu, MF_STRING, 2, loc::tr(L"Whole song"));
+        AppendMenuW(menu, MF_STRING | (ready ? 0 : MF_GRAYED), 3, loc::tr(L"Section from A to B"));
         CheckMenuRadioItem(menu, 1, 3, 1 + static_cast<UINT>(g.loopMode), MF_BYCOMMAND);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        const std::wstring a = L"Set A here (" + fmt_time(pos) + L")", b = L"Set B here (" + fmt_time(pos) + L")";
+        const std::wstring a = loc::tr(L"Set A here (") + fmt_time(pos) + L")", b = loc::tr(L"Set B here (") + fmt_time(pos) + L")";
         AppendMenuW(menu, MF_STRING | (g.song ? 0 : MF_GRAYED), 4, a.c_str());
         AppendMenuW(menu, MF_STRING | (g.song ? 0 : MF_GRAYED), 5, b.c_str());
-        AppendMenuW(menu, MF_STRING | (g.loopA >= 0 || g.loopB >= 0 ? 0 : MF_GRAYED), 6, L"Clear A and B");
+        AppendMenuW(menu, MF_STRING | (g.loopA >= 0 || g.loopB >= 0 ? 0 : MF_GRAYED), 6, loc::tr(L"Clear A and B"));
         RECT r{};
         GetWindowRect(GetDlgItem(wnd, ID_BTN_LOOP), &r);
         if (!(GetWindowLongW(wnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
@@ -1319,7 +1308,7 @@ namespace {
         g.loading = false;
         if (!r->error.empty() || !r->song) {
             if (!r->error.empty())
-                say("[Load] Error in %s: %s", narrow(r->path.filename().wstring()).c_str(), r->error.c_str());
+                say("[Load] Error in %s: %s", narrow(r->path.filename().wstring()).c_str(), loc::tr(r->error.c_str()));
             show_song();
             return;
         }
@@ -1345,7 +1334,7 @@ namespace {
         }
         for (size_t i = 0; i < g.song->tracks.size(); ++i)
             if (g.song->tracks[i].drums)
-                say("[DRUMS] Track #%zu \"%s\" looks like drums, muted it", i + 1, g.song->tracks[i].name.c_str());
+                say("[DRUMS] Track #%zu \"%s\" looks like drums, muted it", i + 1, narrow(widen(g.song->tracks[i].name)).c_str());
         say("[Load] Loaded: %s (%s notes, %s) in %.1f ms", narrow(r->path.filename().wstring()).c_str(),
             narrow(thousands(g.song->notes)).c_str(), narrow(fmt_time(g.song->length)).c_str(), r->ms);
         if (g.song->peakNotesPerSec >= 2000 && cfg().playback.batchMs < 0)
@@ -1369,14 +1358,14 @@ namespace {
     bool live_blocks() {
         if (!live::active())
             return false;
-        MessageBoxW(g.wnd, L"Auto controls are disabled while MIDI input is active.", L"Info", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g.wnd, loc::tr(L"Auto controls are disabled while MIDI input is active."), loc::tr(L"Info"), MB_OK | MB_ICONINFORMATION);
         return true;
     }
 
     bool need_song() {
         if (g.song)
             return true;
-        MessageBoxW(g.wnd, g.loading ? L"The song is still loading." : L"Please load a MIDI file first.", L"MIDI++", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g.wnd, loc::tr(g.loading ? L"The song is still loading." : L"Please load a MIDI file first."), L"MIDI++", MB_OK | MB_ICONINFORMATION);
         return false;
     }
 
@@ -1470,7 +1459,7 @@ namespace {
         switch (id) {
         case ID_BTN_88KEY:
             p.keys88 = !p.keys88;
-            say("[88-KEY MODE] %s", p.keys88 ? "Enabled (notes outside the 61 keys use ctrl+key, only for games that support it)" : "Disabled");
+            say("[88-KEY MODE] %s", loc::tr(p.keys88 ? "Enabled (notes outside the 61 keys use ctrl+key, only for games that support it)" : "Disabled"));
             break;
         case ID_BTN_VOLADJ:
             p.autoVolume = !p.autoVolume;
@@ -1481,11 +1470,11 @@ namespace {
             break;
         case ID_BTN_VELOCITY:
             p.velocityKeys = !p.velocityKeys;
-            say("[VELOCITY KEY] %s", p.velocityKeys ? "Enabled (ALT+key combos in use)" : "Disabled");
+            say("[VELOCITY KEY] %s", loc::tr(p.velocityKeys ? "Enabled (ALT+key combos in use)" : "Disabled"));
             break;
         case ID_BTN_TRANSPOSEOUT:
             p.outOfRange = !p.outOfRange;
-            say("[TRANSPOSE] Out of range notes %s", p.outOfRange ? "move into range" : "are dropped");
+            say("[TRANSPOSE] Out of range notes %s", loc::tr(p.outOfRange ? "move into range" : "are dropped"));
             break;
         case ID_BTN_OUTPUT:
             if (p.output == midi::OutputMode::Keys && !p.typedKeys) {
@@ -1498,10 +1487,10 @@ namespace {
             else {
                 p.output = midi::OutputMode::Keys;
             }
-            SetDlgItemTextW(g.wnd, ID_BTN_OUTPUT, output_label());
-            say("[OUTPUT] %s", p.output == midi::OutputMode::MidiConnect ? "Autoplayer sends MidiConnect numpad codes"
+            SetDlgItemTextW(g.wnd, ID_BTN_OUTPUT, loc::tr(output_label()));
+            say("[OUTPUT] %s", loc::tr(p.output == midi::OutputMode::MidiConnect ? "Autoplayer sends MidiConnect numpad codes"
                 : p.typedKeys ? "Keys follow the characters of the game window's keyboard layout (for apps that read text)"
-                : "Keys are sent by position like a US keyboard (Roblox)");
+                : "Keys are sent by position like a US keyboard (Roblox)"));
             if (playing())
                 begin_output();
             else
@@ -1544,7 +1533,7 @@ namespace {
         HMENU menu = CreatePopupMenu();
         HMENU sub = CreatePopupMenu();
         for (UINT i = 0; i < 5; ++i)
-            AppendMenuW(menu, MF_STRING, 1 + i, modes[i].text);
+            AppendMenuW(menu, MF_STRING, 1 + i, loc::tr(modes[i].text));
         const int vk = input::parse_vk(h.SUSTAIN_KEY);
         int keyAt = -1;
         for (UINT i = 0; i < 4; ++i) {
@@ -1561,8 +1550,8 @@ namespace {
                 CheckMenuRadioItem(menu, 1, 5, 1 + i, MF_BYCOMMAND);
         CheckMenuRadioItem(sub, 100, 104, 100 + static_cast<UINT>(keyAt), MF_BYCOMMAND);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (p.sostenuto ? MF_CHECKED : 0), 6, L"Sostenuto pedal (CC66) holds the notes that are down");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), L"Sustain key");
+        AppendMenuW(menu, MF_STRING | (p.sostenuto ? MF_CHECKED : 0), 6, loc::tr(L"Sostenuto pedal (CC66) holds the notes that are down"));
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), loc::tr(L"Sustain key"));
         RECT r{};
         GetWindowRect(GetDlgItem(wnd, ID_BTN_SUSTAIN), &r);
         if (!(GetWindowLongW(wnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
@@ -1578,13 +1567,13 @@ namespace {
             h.SUSTAIN_KEY = keys[cmd - 100].vk;
         else
             return;
-        SetDlgItemTextW(wnd, ID_BTN_SUSTAIN, sustain_label());
+        SetDlgItemTextW(wnd, ID_BTN_SUSTAIN, loc::tr(sustain_label()));
         out::reload(false);
         redraw(ID_BTN_SUSTAIN);
         save_config();
         const std::string key = input::key_label(h.SUSTAIN_KEY);
         if (cmd == 6) {
-            say("[SUSTAIN] Sostenuto pedal %s", p.sostenuto ? "on, CC66 holds the notes that are down when it goes down" : "off");
+            say("[SUSTAIN] Sostenuto pedal %s", loc::tr(p.sostenuto ? "on, CC66 holds the notes that are down when it goes down" : "off"));
             return;
         }
         switch (p.sustain) {
@@ -1671,10 +1660,10 @@ namespace {
         const auto& c = cfg();
 
         g.search = control(L"edit", L"", ES_AUTOHSCROLL | WS_TABSTOP, ID_SEARCH);
-        SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search songs"));
+        SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(loc::tr(L"Search songs")));
         g.sortCombo = control(L"combobox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL, ID_CB_SORT);
         for (const wchar_t* s : { L"Name (A-Z)", L"Name (Z-A)", L"Date (Old-New)", L"Date (New-Old)" })
-            SendMessageW(g.sortCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+            SendMessageW(g.sortCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(loc::tr(s)));
         SendMessageW(g.sortCombo, CB_SETCURSEL, c.ui.sortMode, 0);
         button(L"Refresh", ID_BTN_REFRESH);
         g.list = control(L"listbox", nullptr, LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, ID_LB_MIDI);
@@ -1715,7 +1704,7 @@ namespace {
         g.batchCombo = control(L"combobox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL, ID_CB_BATCH);
         for (const wchar_t* s : { L"Key batching: auto", L"Key batching: off", L"Key batching: 1 ms", L"Key batching: 2 ms",
             L"Key batching: 4 ms", L"Key batching: 8 ms", L"Key batching: 16 ms" })
-            SendMessageW(g.batchCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+            SendMessageW(g.batchCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(loc::tr(s)));
         int batchSel = 0;
         for (int i = 0; i < 7; ++i)
             if (kBatchMs[i] == c.playback.batchMs)
@@ -1726,9 +1715,9 @@ namespace {
 
         g.devCombo = control(L"combobox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL, ID_CB_MIDIDEV);
         g.chanCombo = control(L"combobox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL, ID_CB_MIDICH);
-        SendMessageW(g.chanCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"All Channels"));
+        SendMessageW(g.chanCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(loc::tr(L"All Channels")));
         for (int ch = 1; ch <= 16; ++ch) {
-            std::wstring s = L"Channel " + std::to_wstring(ch);
+            std::wstring s = loc::tr(L"Channel ") + std::to_wstring(ch);
             SendMessageW(g.chanCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.c_str()));
         }
         SendMessageW(g.chanCombo, CB_SETCURSEL, c.ui.midiChannel + 1, 0);
@@ -1918,11 +1907,10 @@ namespace {
                 break;
             {
                 const TransposePlan p = plan_transpose();
-                wchar_t text[320];
-                swprintf_s(text, L"Key: %hs (%.0f%%)\nSuggested transpose: [%d]\nOut of range: %d -> %d\nShift/Ctrl notes: %d -> %d\nSame-key clashes: %d -> %d",
-                    p.key.c_str(), p.keyConfidence * 100.0, p.semitones, p.unshifted.outOfRange, p.outOfRange,
+                const auto text = loc::format(L"Key: %ls (%.0f%%)\nSuggested transpose: [%d]\nOut of range: %d -> %d\nShift/Ctrl notes: %d -> %d\nSame-key clashes: %d -> %d",
+                    widen(loc::tr(p.key.c_str())).c_str(), p.keyConfidence * 100.0, p.semitones, p.unshifted.outOfRange, p.outOfRange,
                     p.unshifted.needsModifier, p.needsModifier, p.unshifted.sameKeyCollisions, p.sameKeyCollisions);
-                MessageBoxW(wnd, text, L"Transpose Suggestion", MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(wnd, text.c_str(), loc::tr(L"Transpose Suggestion"), MB_OK | MB_ICONINFORMATION);
             }
             break;
         case ID_CB_MIDIDEV:
@@ -1953,14 +1941,14 @@ namespace {
             break;
         case ID_BTN_REFRESH_MIDI:
             fill_devices();
-            say("[MIDI Devices] %zu input device%s", g.devices.size(), g.devices.size() == 1 ? "" : "s");
+            say(g.devices.size() == 1 ? "[MIDI Devices] %zu input device" : "[MIDI Devices] %zu input devices", g.devices.size());
             break;
         case ID_CHK_GAME:
             c.playback.gameWindowOnly = !c.playback.gameWindowOnly;
             input::set_guard(c.playback.gameWindowOnly);
             redraw(id);
             save_config();
-            say("[Keys] %s", c.playback.gameWindowOnly ? "Keys only go to the game window" : "Keys go to whatever window is in front");
+            say("[Keys] %s", loc::tr(c.playback.gameWindowOnly ? "Keys only go to the game window" : "Keys go to whatever window is in front"));
             break;
         case ID_CHK_TOP:
             c.ui.alwaysOnTop = !c.ui.alwaysOnTop;
@@ -2138,8 +2126,8 @@ namespace {
                     int pct = g.loadProgress.load();
                     if (pct != lastPct) {
                         lastPct = pct;
-                        std::wstring t = L"Loading " + g.loadingPath.filename().wstring() + L"... " + std::to_wstring(pct) + L"%";
-                        g.lcd.set_text(t, L"Reading the file");
+                        std::wstring t = loc::tr(L"Loading ") + g.loadingPath.filename().wstring() + L"... " + std::to_wstring(pct) + L"%";
+                        g.lcd.set_text(t, loc::tr(L"Reading the file"));
                     }
                 }
             }
@@ -2152,7 +2140,7 @@ namespace {
                 size_t before = g.devices.size();
                 fill_devices();
                 if (g.devices.size() != before)
-                    say("[MIDI Devices] %zu input device%s", g.devices.size(), g.devices.size() == 1 ? "" : "s");
+                    say(g.devices.size() == 1 ? "[MIDI Devices] %zu input device" : "[MIDI Devices] %zu input devices", g.devices.size());
             }
             return 0;
         case WM_DEVICECHANGE:
@@ -2248,6 +2236,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     dpi_aware();
     const auto started = std::chrono::steady_clock::now();
+    loc::initialize();
     Gdiplus::GdiplusStartupInput gsi;
     ULONG_PTR gdiplus = 0;
     Gdiplus::GdiplusStartup(&gdiplus, &gsi, nullptr);
@@ -2286,7 +2275,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(880, sysDpi, 96), MulDiv(760, sysDpi, 96), nullptr, nullptr, inst, nullptr);
     if (!wnd) {
         CloseSplashScreen();
-        MessageBoxW(nullptr, L"Failed to create main window!", L"Error", MB_ICONERROR);
+        MessageBoxW(nullptr, loc::tr(L"Failed to create main window!"), loc::tr(L"Error"), MB_ICONERROR);
         return 1;
     }
 

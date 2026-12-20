@@ -1,0 +1,50 @@
+name: Build MIDIPlusPlus zh-CN
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [zh_cn]
+  pull_request:
+    branches: [zh_cn]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        configuration: [Release]
+        platform: [x64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages (if any)
+        run: msbuild 'MIDI++.sln' /p:Configuration=${{ matrix.configuration }} /p:Platform=${{ matrix.platform }} /t:restore
+
+      - name: Build MIDI++ solution
+        run: msbuild 'MIDI++.sln' /p:Configuration=${{ matrix.configuration }} /p:Platform=${{ matrix.platform }} /m
+
+      - name: Compile localization tests
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 /utf-8 /EHsc /MT /DNOMINMAX /DUNICODE /D_UNICODE /Fe:LocalizationTests.exe tests\LocalizationTests.cpp MIDI++\Localization\Localization.cpp MIDI++\ConfigHandler.cpp MIDI++\Input.cpp MIDI++\Song.cpp user32.lib gdi32.lib
+
+      - name: Test translations and English fallback
+        run: python tests/check_localization.py LocalizationTests.exe
+
+      - name: Package localized runtime
+        run: python scripts/package_zh_cn.py "${{ matrix.platform }}/${{ matrix.configuration }}" "MIDI++-zh-CN-${{ matrix.configuration }}-${{ matrix.platform }}.zip"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: MIDI++-zh-CN-${{ matrix.configuration }}-${{ matrix.platform }}.zip
+          archive: false
+          if-no-files-found: error

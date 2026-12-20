@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "LiveMidi.hpp"
 #include "KSMidi.h"
 #include <mmsystem.h>
@@ -170,7 +171,7 @@ void CALLBACK mm_input(HMIDIIN, UINT msg, DWORD_PTR, DWORD_PTR p1, DWORD_PTR) {
 std::wstring error_text(MMRESULT r) {
     wchar_t text[MAXERRORLENGTH] = {};
     if (midiInGetErrorTextW(r, text, MAXERRORLENGTH) != MMSYSERR_NOERROR)
-        return L"error " + std::to_wstring(r);
+        return loc::tr(L"error ") + std::to_wstring(r);
     return text;
 }
 

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include "Localization/Localization.hpp"
 #include "SplashScreen.h"
 #include "Widgets.hpp"
 #include "resource.h"
@@ -409,7 +410,7 @@ void SplashScreen::LoadResources() {
     m_sharpPath->StartFigure();
     m_sharpPath->AddLine(-15.0f, 5.0f, 15.0f, 15.0f);
 
-    m_family = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+    m_family = std::make_unique<Gdiplus::FontFamily>(loc::font());
     m_titleFont = std::make_unique<Gdiplus::Font>(m_family.get(), S(34.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
     m_textFont = std::make_unique<Gdiplus::Font>(m_family.get(), S(13.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     m_smallFont = std::make_unique<Gdiplus::Font>(m_family.get(), S(11.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -638,13 +639,11 @@ void SplashScreen::DrawTextContent(Gdiplus::Graphics& g) {
     static float jokeTimer = std::uniform_real_distribution<float>(0.0f, 5.0f * jokes.size())(m_rng);
     jokeTimer += m_deltaTime;
     int jokeIndex = static_cast<int>(jokeTimer / 5) % jokes.size();
-    std::wstring jokeText = jokes[jokeIndex];
-    g.DrawString(jokeText.c_str(), -1, m_textFont.get(), Gdiplus::PointF(left, S(100.0f)), &sub);
+    g.DrawString(loc::tr(jokes[jokeIndex].c_str()), -1, m_textFont.get(), Gdiplus::PointF(left, S(100.0f)), &sub);
 
-    std::wstring versionText = L"v1.0.6 - made by Zeph";
     Gdiplus::StringFormat right;
     right.SetAlignment(Gdiplus::StringAlignmentFar);
-    g.DrawString(versionText.c_str(), -1, m_smallFont.get(),
+    g.DrawString(loc::tr(L"v1.0.6 - made by Zeph"), -1, m_smallFont.get(),
         Gdiplus::RectF(0.0f, m_ph - S(28.0f), m_pw - S(14.0f), S(18.0f)), &right, &sub);
 }
 

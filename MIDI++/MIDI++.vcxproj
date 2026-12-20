@@ -90,6 +90,7 @@
     <ClCompile Include="KSMidi.cpp" />
     <ClCompile Include="LegitWindow.cpp" />
     <ClCompile Include="LiveMidi.cpp" />
+    <ClCompile Include="Localization\Localization.cpp" />
     <ClCompile Include="MIDI++.cpp" />
     <ClCompile Include="Output.cpp" />
     <ClCompile Include="Player.cpp" />
@@ -107,6 +108,7 @@
     <ClInclude Include="KSMidi.h" />
     <ClInclude Include="LegitWindow.hpp" />
     <ClInclude Include="LiveMidi.hpp" />
+    <ClInclude Include="Localization\Localization.hpp" />
     <ClInclude Include="Output.hpp" />
     <ClInclude Include="Player.hpp" />
     <ClInclude Include="resource.h" />
@@ -125,9 +127,16 @@
     <Image Include="logo.png" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Localization\zh-CN.json" />
     <None Include="config.json" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyLocalizedRuntime" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)Localization\zh-CN.json" DestinationFolder="$(TargetDir)Localization" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\LICENSE" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <!-- Keep edits saved by the running application across builds. -->
+    <Copy SourceFiles="$(ProjectDir)config.json" DestinationFolder="$(TargetDir)" Condition="!Exists('$(TargetDir)config.json')" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

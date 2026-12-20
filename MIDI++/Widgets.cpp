@@ -1,3 +1,4 @@
+#include "Localization/Localization.hpp"
 #include "Widgets.hpp"
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -185,6 +186,7 @@ int scale(int v, int dpi) {
 
 HFONT font(int dpi, int dip, int weight, const wchar_t* face) {
     static std::map<std::tuple<int, int, int, std::wstring>, HFONT> cache;
+    face = loc::font(face);
     auto key = std::make_tuple(dpi, dip, weight, std::wstring(face));
     auto it = cache.find(key);
     if (it != cache.end())
@@ -193,6 +195,7 @@ HFONT font(int dpi, int dip, int weight, const wchar_t* face) {
     lf.lfHeight = -scale(dip, dpi);
     lf.lfWeight = weight;
     lf.lfQuality = CLEARTYPE_QUALITY;
+    lf.lfCharSet = DEFAULT_CHARSET;
     wcscpy_s(lf.lfFaceName, face);
     HFONT f = CreateFontIndirectW(&lf);
     cache[key] = f;
@@ -598,7 +601,7 @@ void Display::paint(HDC hdc, const RECT& rc) {
         { song, L"SONG" }, { pos, L"TIME" }, { total, L"TOTAL" }, { bpm, L"BPM" },
     };
     const float h = static_cast<float>(scale(18, dpi_));
-    const float top = static_cast<float>(scale(40, dpi_));
+    const float top = static_cast<float>(scale(36, dpi_));
     float x = static_cast<float>(pad);
     {
         Gdiplus::Graphics g(hdc);
@@ -615,14 +618,14 @@ void Display::paint(HDC hdc, const RECT& rc) {
             g.FillRectangle(&on, x + s * 0.5f, cy - s * 0.5f, s * 0.28f, s);
         }
         x += s + static_cast<float>(scale(8, dpi_));
-        SelectObject(hdc, font(dpi_, 8, FW_BOLD));
+        SelectObject(hdc, font(dpi_, 10, FW_BOLD));
         SetTextColor(hdc, c.label);
         for (const auto& grp : groups) {
             const float w = segments(g, x, top, h, grp.text, c.digit, c.ghost);
             g.Flush();
             RECT l{ static_cast<LONG>(x), static_cast<LONG>(top + h + scale(2, dpi_)), static_cast<LONG>(x + w + scale(20, dpi_)),
-                static_cast<LONG>(top + h + scale(12, dpi_)) };
-            DrawTextW(hdc, grp.label, -1, &l, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                static_cast<LONG>(top + h + scale(16, dpi_)) };
+            DrawTextW(hdc, loc::tr(grp.label), -1, &l, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
             x += w + static_cast<float>(scale(18, dpi_));
         }
     }
@@ -685,8 +688,13 @@ LRESULT CALLBACK StatusBar::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT r = rc;
             r.left += scale(8, s->dpi_);
             r.right -= scale(8, s->dpi_);
-            DrawTextW(hdc, s->left_.c_str(), -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            DrawTextW(hdc, s->right_.c_str(), -1, &r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SIZE size{};
+            GetTextExtentPoint32W(hdc, s->right_.c_str(), static_cast<int>(s->right_.size()), &size);
+            RECT left = r;
+            left.right = std::max<LONG>(r.left + (r.right - r.left) / 4, r.right - size.cx - scale(10, s->dpi_));
+            r.left = left.right + scale(10, s->dpi_);
+            DrawTextW(hdc, s->left_.c_str(), -1, &left, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            DrawTextW(hdc, s->right_.c_str(), -1, &r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(hdc, old);
         });
         return 0;
